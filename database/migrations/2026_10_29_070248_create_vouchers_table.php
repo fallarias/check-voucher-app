@@ -21,7 +21,7 @@ return new class extends Migration
             $table->unsignedBigInteger('office_id');
             $table->unsignedBigInteger('fund_id');
             $table->decimal('amount', 14, 2);
-            $table->decimal('new_amount', 14, 2);
+            $table->decimal('new_amount', 14, 2)->nullable();
             $table->string('payee_name');
             $table->string('payee_email');
             $table->string('status');

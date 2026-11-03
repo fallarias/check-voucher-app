@@ -23,5 +23,12 @@ class DatabaseSeeder extends Seeder
             'role' => 'Admin',
             'status' => 'Active',
         ]);
+
+        User::factory()->create([
+            'name' => 'Chris Lloyd Fallaria',
+            'email' => 'chrisl@gmail.com',
+            'role' => 'Employee',
+            'status' => 'Active',
+        ]);
     }
 }
