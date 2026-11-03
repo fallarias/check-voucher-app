@@ -1,0 +1,154 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AuditLogs;
+use App\Models\Documents;
+use App\Models\Offices;
+use App\Models\Titles;
+use App\Models\User;
+use App\Models\Vouchers;
+use App\Support\Names;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class PageController extends Controller
+{
+    //Unauthenticated Page
+    public function check_login_display(){
+
+        return Inertia::render('CheckLogin/CheckLoginPage', [
+            'offices'  => Offices::orderBy('name')->pluck('name'),
+            'docTypes' => Documents::orderBy('name')->pluck('name'),
+            'titles'   => Titles::orderBy('name')->pluck('name'),
+
+            // Most recent name saved for each ID number, used to auto-fill the form
+            'submitters' => Vouchers::whereIn(
+                'id',
+                Vouchers::selectRaw('MAX(id)')->groupBy('id_number')
+            )->orderBy('id_number')->get(['id_number', 'submitted_by']),
+        ]);
+
+    }
+
+
+    //Authenticated Employee Pages
+    public function employee_homepage_display(Request $request)
+    {
+        // Admins have their own page. A middleware would be cleaner, but this mirrors main.php.
+        if (strtolower((string) $request->user()->role) === 'admin') {
+            return redirect()->route('display.admin_voucher_logs'); // change to your admin route name
+        }
+
+        $groups = array_fill_keys(self::STATUSES, []);
+
+        $vouchers = Vouchers::with(['office:id,name', 'document:id,name'])
+            ->whereIn('status', self::STATUSES)
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($vouchers as $v) {
+            $groups[$v->status][] = [
+                'id'            => $v->id,
+                'id_number'     => $v->id_number,
+                'submitted_by' =>  $v->submitted_by,   // was $this->nameCase(...)
+                'email'         => $v->email,
+                'particulars'   => $v->particulars,
+                'document_type' => $v->document?->name,
+                'office_name'   => $v->office?->name,
+                'amount'        => (float) $v->amount,
+                'payee_name'    => $v->payee_name,     // was $this->nameCase(...)
+                'payee_email'   => $v->payee_email,
+                'date_check'    => Carbon::parse($v->date_check)->format('m/d/Y'),
+                'dv_number'     => $v->dv_number,
+            ];
+        }
+
+        return Inertia::render('Employee/EmployeeHomePage', [
+            'groups' => $groups,
+            'today'  => now('Asia/Manila')->format('l, F j, Y'),
+        ]);
+    }
+
+    //Authenticated Admin Pages
+    public function admin_manage_accounts_display(Request $request){
+        $me = $request->user()->id;
+
+        $users = User::orderByDesc('id')
+            ->get(['id', 'name', 'email', 'role', 'status'])
+            ->map(fn (User $u) => [
+                'id'     => $u->id,
+                'name'   => $u->name,
+                'email'  => $u->email,
+                'role'   => $u->role,
+                'status' => $u->status,
+                'is_me'  => $u->id === $me,
+            ])
+            ->values();
+
+        return Inertia::render('Admin/ManageAccounts', [
+            'users' => $users,
+            'done'  => session('done'),
+            'today' => now('Asia/Manila')->format('l, F j, Y'),
+        ]);
+    }
+
+    public function admin_voucher_logs_display(Request $request){
+        // Counts and peso totals, one row per status
+        $stats = Vouchers::query()
+            ->whereIn('status', array_keys(self::STAGES))
+            ->groupBy('status')
+            ->selectRaw('status, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total')
+            ->get()
+            ->keyBy('status');
+
+        $pipeline = collect(self::STAGES)->map(fn ($stage, $key) => [
+            'key'   => $key,
+            'label' => $stage['label'],
+            'hint'  => $stage['hint'],
+            'count' => (int) ($stats[$key]->cnt ?? 0),
+            'total' => (float) ($stats[$key]->total ?? 0),
+        ])->values();
+
+        $logs = AuditLogs::with(['voucher:id,particulars,submitted_by', 'user:id,name'])
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (AuditLogs $log) {
+                // created_at is filled by the database; read it as Manila time like the old page did
+                $date = Carbon::parse($log->getRawOriginal('created_at'), 'Asia/Manila');
+
+                return [
+                    'id'          => $log->id,
+                    'name'        => $log->user?->name ?: $log->voucher?->submitted_by,
+                    'role'        => $log->user?->name ? 'Employee' : 'Client',
+                    'message'     => $log->message,
+                    'type'        => $log->type,
+                    'particulars' => $log->voucher?->particulars,
+                    'date'        => $date->format('M d, Y · h:i A'),
+                    'ago'         => $date->diffForHumans(),
+                ];
+            })
+            ->values();
+
+        return Inertia::render('Admin/VoucherLogsPage', [
+            'pipeline' => $pipeline,
+            'logs'     => $logs,
+            'today'    => now('Asia/Manila')->format('l, F j, Y'),
+        ]);
+    }
+
+
+    /** Pipeline stages, in the order a voucher moves through them (key = voucher status) */
+    private const STAGES = [
+        'waiting'      => ['label' => 'Waiting',      'hint' => 'Submitted, not yet received'],
+        'received'     => ['label' => 'Processing',   'hint' => 'Received, being processed'],
+        'to be advise' => ['label' => 'To Be Advice', 'hint' => 'Being advised'],
+        'release'      => ['label' => 'Released',     'hint' => 'Released and notified'],
+    ];
+
+    /** The four lists shown on the page, keyed by the status stored in the database. */
+    private const STATUSES = ['waiting', 'received', 'to be advise', 'release'];
+
+
+}

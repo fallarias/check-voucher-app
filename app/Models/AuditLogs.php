@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class AuditLogs extends Model
+{
+    protected $fillable = [
+        'message',
+        'type',
+        'voucher_id',
+        'user_id',
+    ];
+
+    // The old insert never set a date, so the database fills it in.
+    // If your `logs` table has created_at / updated_at columns, remove this line.
+    public $timestamps = false;
+
+    public function user()
+    {
+        return $this->belongsTo(User::class, 'user_id'); // Adjust 'user_id' if your column name differs
+    }
+
+    public function voucher()
+    {
+        return $this->belongsTo(Vouchers::class, 'voucher_id'); // Adjust 'user_id' if your column name differs
+    }
+
+    public static function newVoucher(int $voucherId): self
+    {
+        return self::add('New voucher added to the waiting list.', 'New Voucher', $voucherId);
+    }
+
+    public static function processing(int $voucherId, int $userId): self
+    {
+        return self::add('Voucher moved from waiting to processing.', 'Processing Voucher', $voucherId, $userId);
+    }
+
+    public static function forAdvice(int $voucherId, int $userId): self
+    {
+        return self::add('Voucher moved to for-advice.', 'For Advice', $voucherId, $userId);
+    }
+
+    public static function releasing(int $voucherId, int $userId): self
+    {
+        return self::add('Voucher is ready for release and claiming by the payee.', 'Releasing', $voucherId, $userId);
+    }
+
+    private static function add(string $message, string $type, int $voucherId, ?int $userId = null): self
+    {
+        return self::create([
+            'message'    => $message,
+            'type'       => $type,
+            'voucher_id' => $voucherId,
+            'user_id'    => $userId,
+        ]);
+    }
+}

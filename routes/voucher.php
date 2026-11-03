@@ -1,0 +1,25 @@
+<?php
+
+use App\Http\Controllers\PageController;
+use App\Http\Controllers\VoucherController;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('guest')->group(function () {
+    Route::get('/check/login/page', [PageController::class, 'check_login_display'])
+        ->name('display.check_login');
+
+    Route::post('/check/login/page', [VoucherController::class, 'check_login_store'])
+        ->name('check_login.store');
+});
+
+Route::middleware('auth')->group(function () {
+
+    // ── Employee & Admin Pages────────────────────────────────────────────────
+    Route::controller(PageController::class)->group(function () {
+        Route::get('/employee/home/page',  'employee_homepage_display')  ->name('display.employee_homepage');
+    });
+
+    Route::controller(VoucherController::class)->group(function () {
+        Route::post('/vouchers/{voucher}/status',  'updateStatus')  ->name('vouchers.status');
+    });
+});
