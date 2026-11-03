@@ -35,7 +35,7 @@ class VoucherController extends Controller
             'id_number'               => ['required', 'string', 'max:255'],
             'submitted_by'            => ['required', 'string', 'max:255'],
             'office_name'             => ['required', 'string', 'max:255'],
-            'fund'                    => ['required', 'string', 'max:255'],
+            'fund'                    => ['nullable', 'string', 'max:255'],
             'email'                   => ['nullable', 'email', 'max:255'],
 
             'items'                   => ['required', 'array', 'min:1', 'max:20'],
@@ -50,7 +50,7 @@ class VoucherController extends Controller
             'id_number.required'             => 'Please input a valid ID number!',
             'submitted_by.required'          => 'Please input a valid name!',
             'office_name.required'           => 'Please input a valid office!',
-            'fund.required'                  => 'Please input a valid fund name!',
+            //'fund.required'                  => 'Please input a valid fund name!',
             'items.*.document_name.required' => 'Please input a valid document type!',
             'items.*.amount.required'        => 'Please input a valid amount!',
             'items.*.amount.numeric'         => 'Please input a valid amount!',
@@ -67,7 +67,7 @@ class VoucherController extends Controller
             ]);
 
             $fund = Fund::firstOrCreate([
-                'name' => trim($data['fund']),
+                'name' => trim($data['fund'] ?? '') ?: 'no fund name',
             ]);
 
             // One voucher row per document line, all sharing the same submitter and payee.
