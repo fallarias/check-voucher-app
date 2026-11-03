@@ -19,7 +19,7 @@ return new class extends Migration
             $table->string('email')->nullable();
             $table->unsignedBigInteger('document_id');
             $table->unsignedBigInteger('office_id');
-            $table->unsignedBigInteger('title_id');
+            $table->unsignedBigInteger('fund_id');
             $table->decimal('amount', 14, 2);
             $table->decimal('new_amount', 14, 2);
             $table->string('payee_name');
@@ -32,7 +32,7 @@ return new class extends Migration
 
             $table->foreign('document_id')->references('id')->on('documents')->onDelete('cascade');
             $table->foreign('office_id')->references('id')->on('offices')->onDelete('cascade');
-            $table->foreign('title_id')->references('id')->on('titles')->onDelete('cascade');
+            $table->foreign('fund_id')->references('id')->on('funds')->onDelete('cascade');
         });
     }
 

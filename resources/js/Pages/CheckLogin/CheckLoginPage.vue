@@ -32,7 +32,7 @@ const form = useForm({
     submitted_by: '',
     office_name: '',
     email: '',
-    title: '',
+    fund: '',
     items: [blankItem()],
 });
 
@@ -190,12 +190,12 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
                         </div>
 
                         <div class="field full">
-                            <label for="title">TITLE</label>
+                            <label for="fund">FUND NAME</label>
                             <input
-                                id="title"
+                                id="fund"
                                 type="text"
-                                v-model="form.title"
-                                :aria-invalid="!!form.errors.title || undefined"
+                                v-model="form.fund"
+                                :aria-invalid="!!form.errors.fund || undefined"
                             />
                         </div>
                     </div>

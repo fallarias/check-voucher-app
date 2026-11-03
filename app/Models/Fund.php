@@ -4,7 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-class Titles extends Model
+class Fund extends Model
 {
     protected $fillable = [
         'name',

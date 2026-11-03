@@ -13,7 +13,7 @@ class Vouchers extends Model
         'email',
         'document_id',
         'office_id',
-        'title_id',
+        'fund_id',
         'amount',
         'new_amount',
         'payee_name',
@@ -34,8 +34,8 @@ class Vouchers extends Model
         return $this->belongsTo(Documents::class, 'document_id'); // Adjust 'user_id' if your column name differs
     }
 
-    public function title()
+    public function fund()
     {
-        return $this->belongsTo(Titles::class, 'title_id'); // Adjust 'user_id' if your column name differs
+        return $this->belongsTo(Fund::class, 'fund_id'); // Adjust 'user_id' if your column name differs
     }
 }

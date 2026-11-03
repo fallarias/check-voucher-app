@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AuditLogs;
 use App\Models\Documents;
 use App\Models\Offices;
-use App\Models\Titles;
+use App\Models\Fund;
 use App\Models\User;
 use App\Models\Vouchers;
 use App\Support\Names;
@@ -21,7 +21,7 @@ class PageController extends Controller
         return Inertia::render('CheckLogin/CheckLoginPage', [
             'offices'  => Offices::orderBy('name')->pluck('name'),
             'docTypes' => Documents::orderBy('name')->pluck('name'),
-            'titles'   => Titles::orderBy('name')->pluck('name'),
+            'fund'     => Fund::orderBy('name')->pluck('name'),
 
             // Most recent name saved for each ID number, used to auto-fill the form
             'submitters' => Vouchers::whereIn(
