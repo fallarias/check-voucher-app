@@ -15,9 +15,11 @@ class Vouchers extends Model
         'office_id',
         'title_id',
         'amount',
+        'new_amount',
         'payee_name',
         'payee_email',
         'status',
+        'check_number',
         'dv_number',
         'date_check',
     ];

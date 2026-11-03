@@ -111,12 +111,20 @@ class PageController extends Controller
             'total' => (float) ($stats[$key]->total ?? 0),
         ])->values();
 
+        // Oldest first, so every log can look back at the previous log of the same voucher.
+        $previousAt = []; // voucher_id => Carbon of that voucher's previous log
+
         $logs = AuditLogs::with(['voucher:id,particulars,submitted_by', 'user:id,name'])
-            ->orderByDesc('id')
+            ->orderBy('id')
             ->get()
-            ->map(function (AuditLogs $log) {
+            ->map(function (AuditLogs $log) use (&$previousAt) {
                 // created_at is filled by the database; read it as Manila time like the old page did
                 $date = Carbon::parse($log->getRawOriginal('created_at'), 'Asia/Manila');
+
+                // Time since this voucher's previous log (New Voucher has none, so it stays empty)
+                $prev     = $previousAt[$log->voucher_id] ?? null;
+                $duration = $prev ? self::formatDuration($date->getTimestamp() - $prev->getTimestamp()) : null;
+                $previousAt[$log->voucher_id] = $date;
 
                 return [
                     'id'          => $log->id,
@@ -127,8 +135,10 @@ class PageController extends Controller
                     'particulars' => $log->voucher?->particulars,
                     'date'        => $date->format('M d, Y · h:i A'),
                     'ago'         => $date->diffForHumans(),
+                    'duration'    => $duration,
                 ];
             })
+            ->reverse()   // back to newest first
             ->values();
 
         return Inertia::render('Admin/VoucherLogsPage', [
@@ -136,6 +146,25 @@ class PageController extends Controller
             'logs'     => $logs,
             'today'    => now('Asia/Manila')->format('l, F j, Y'),
         ]);
+    }
+
+    /** 25200 -> "7 hrs", 93600 -> "1 day 2 hrs", 2700 -> "45 mins", 20 -> "20 secs" */
+    private static function formatDuration(int $seconds): string
+    {
+        $seconds = max(0, $seconds);
+
+        $days  = intdiv($seconds, 86400);
+        $hours = intdiv($seconds % 86400, 3600);
+        $mins  = intdiv($seconds % 3600, 60);
+        $secs  = $seconds % 60;
+
+        $unit = fn (int $n, string $word) => $n . ' ' . $word . ($n === 1 ? '' : 's');
+
+        if ($days > 0)  return $unit($days, 'day') . ($hours ? ' ' . $unit($hours, 'hr') : '');
+        if ($hours > 0) return $unit($hours, 'hr') . ($mins ? ' ' . $unit($mins, 'min') : '');
+        if ($mins > 0)  return $unit($mins, 'min');
+
+        return $unit($secs, 'sec');
     }
 
 

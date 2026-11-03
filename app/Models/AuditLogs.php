@@ -13,10 +13,6 @@ class AuditLogs extends Model
         'user_id',
     ];
 
-    // The old insert never set a date, so the database fills it in.
-    // If your `logs` table has created_at / updated_at columns, remove this line.
-    public $timestamps = false;
-
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id'); // Adjust 'user_id' if your column name differs

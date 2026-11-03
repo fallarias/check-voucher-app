@@ -59,7 +59,23 @@ watch(
     },
 );
 
-const addItem = () => form.items.push(blankItem());
+// "200-2026-12-0058" -> "200-2026-12-0059"  (last number +1, zeros kept)
+const nextDvNumber = (dv) => {
+    const match = String(dv ?? '').trim().match(/^(.*?)(\d+)(\D*)$/);
+    if (!match) return '';
+
+    const [, head, digits, tail] = match;
+    const next = String(Number(digits) + 1).padStart(digits.length, '0');
+
+    return head + next + tail;
+};
+
+// The new line starts from the DV number of the line above it
+const addItem = () => {
+    const last = form.items[form.items.length - 1];
+
+    form.items.push({ ...blankItem(), dv_number: nextDvNumber(last?.dv_number) });
+};
 
 const removeItem = (index) => {
     if (form.items.length > 1) form.items.splice(index, 1);
