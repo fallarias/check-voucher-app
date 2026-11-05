@@ -1,3 +1,243 @@
-@tailwind base;
+/*
+ * 1. Cascade layers
+ *
+ * Vuetify 3.13 puts its component CSS inside @layer blocks. CSS that is NOT in a
+ * layer always beats layered CSS, whatever the selector. Tailwind's base (preflight
+ * and the @tailwindcss/forms plugin) was unlayered, so it reset Vuetify's buttons,
+ * borders and inputs.
+ *
+ * Fix: put Tailwind's base in its own layer and declare that layer FIRST, so it is
+ * the weakest of all. This statement must stay the first thing in this file, and
+ * app.css must stay imported before 'vuetify/styles' in app.js.
+ * Tailwind's components and utilities stay unlayered, so classes like
+ * "rounded-md" on the Breeze pages still win over everything.
+ */
+@layer tw-base, vuetify-core, vuetify-components, vuetify-overrides, vuetify-utilities, vuetify-final;
+
+@layer tw-base {
+    @tailwind base;
+}
+
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * 2. The navy and gold look for Vuetify components
+ *
+ * Values are copied from the original (pre-Vuetify) CSS. Colors that exist in the
+ * theme (primary, secondary, error) come from the theme in app.js; the neutrals
+ * (#cfd6e4, #e4e8f0, #6b7694, ...) are not theme colors, so they stay as hex here.
+ * This block is not in a layer on purpose, so it wins over Vuetify's layers
+ * without !important.
+ */
+
+/* ----- Buttons (the old .btn / .btn-sm) ----- */
+.v-btn:not(.v-btn--icon) {
+    height: auto;
+    min-width: 0;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+/* size="small": the old .btn-sm (Add Check Number) */
+.v-btn--size-small:not(.v-btn--icon) {
+    padding: 7px 14px;
+    font-size: 13px;
+}
+
+/* size="large": the "Save voucher" button */
+.v-btn--size-large:not(.v-btn--icon) {
+    padding: 11px 28px;
+    font-size: 14px;
+}
+
+/* old hover #1f3a73 is the navy at 1.5x brightness (white text stays white) */
+.v-btn.bg-primary:hover:not(.v-btn--disabled) {
+    filter: brightness(1.5);
+}
+
+.v-btn.bg-primary:hover > .v-btn__overlay {
+    opacity: 0;
+}
+
+.v-btn:not(.v-btn--icon):active:not(.v-btn--disabled) {
+    transform: scale(0.97);
+}
+
+.v-btn--disabled {
+    opacity: 0.6;
+}
+
+.v-btn:focus-visible {
+    outline: 3px solid rgb(var(--v-theme-secondary));
+    outline-offset: 2px;
+}
+
+/* ----- Text fields, textareas, selects, comboboxes (the old input look) -----
+ * The outline element of Vuetify is hidden and the border is drawn on the field
+ * itself: 1px, 8px radius, white, hover and focus colors as before. */
+.v-input {
+    --ps-border: #cfd6e4;
+    --ps-border-hover: #aeb8cf;
+    --ps-border-focus: rgb(var(--v-theme-primary));
+    --ps-glow: rgba(var(--v-theme-secondary), 0.35);
+    --ps-pad-y: 10px;
+    --ps-pad-x: 12px;
+}
+
+/* Search box and rows-per-page select in the toolbars (old .search-input / .per-page-select) */
+.v-input.toolbar-field {
+    --ps-border: #e4e8f0;
+    --ps-glow: rgba(var(--v-theme-primary), 0.12);
+    --ps-pad-y: 9px;
+}
+
+.v-input.toolbar-field--sm {
+    --ps-pad-y: 8px;
+    --ps-pad-x: 10px;
+}
+
+.v-input .v-field--variant-outlined {
+    border: 1px solid var(--ps-border);
+    border-radius: 8px;
+    background: #fff;
+    color: #1c2540;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.v-input .v-field--variant-outlined .v-field__outline {
+    display: none;
+}
+
+.v-input .v-field--variant-outlined:hover {
+    border-color: var(--ps-border-hover);
+}
+
+.v-input .v-field--variant-outlined.v-field--focused {
+    border-color: var(--ps-border-focus);
+    box-shadow: 0 0 0 3px var(--ps-glow);
+}
+
+.v-input .v-field--variant-outlined.v-field--error {
+    border-color: rgb(var(--v-theme-error));
+}
+
+.v-field--variant-outlined .v-field__input {
+    min-height: 0;
+    padding: var(--ps-pad-y) var(--ps-pad-x);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.v-field--variant-outlined .v-field__input input,
+.v-field--variant-outlined .v-field__input textarea {
+    min-height: 0;
+    padding: 0;
+    line-height: 1.5;
+}
+
+.v-field--variant-outlined .v-field__input input::placeholder,
+.v-field--variant-outlined .v-field__input textarea::placeholder {
+    color: #a3adc4;
+    opacity: 1;
+}
+
+.v-textarea .v-field--variant-outlined .v-field__input {
+    align-items: flex-start;
+}
+
+/* icons inside the field: magnifier on the left (18px), chevron on the right */
+.v-field--variant-outlined .v-field__prepend-inner,
+.v-field--variant-outlined .v-field__append-inner {
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 0;
+    color: #6b7694;
+}
+
+.v-field--variant-outlined .v-field__prepend-inner {
+    padding-inline: 12px 0;
+}
+
+.v-field--variant-outlined .v-field__append-inner {
+    padding-inline: 0 12px;
+}
+
+.v-field--variant-outlined .v-field__prepend-inner + .v-field__field .v-field__input {
+    padding-left: 8px;
+}
+
+.v-field--variant-outlined .v-field__prepend-inner > .v-icon {
+    font-size: 18px;
+    opacity: 1;
+}
+
+.v-field--variant-outlined .v-field__append-inner > .v-icon {
+    font-size: 20px;
+    opacity: 1;
+}
+
+/* the peso sign of the amount field (was an absolutely placed span) */
+.v-text-field__prefix,
+.v-text-field__suffix {
+    padding: 0;
+    color: #6b7694;
+    font-weight: 600;
+    opacity: 1;
+}
+
+.v-text-field__prefix__text {
+    padding-right: 6px;
+}
+
+/* ----- Pager (the old .pg-btn): 36px wide, 1px border, 8px radius, navy when active ----- */
+.v-pagination__list {
+    gap: 6px;
+}
+
+.v-pagination__item,
+.v-pagination__prev,
+.v-pagination__next {
+    margin: 0;
+}
+
+.v-pagination .v-btn {
+    width: auto;
+    min-width: 36px;
+    height: auto;
+    padding: 7px 10px;
+    border: 1px solid #e4e8f0;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: none;
+    color: #1c2540;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+}
+
+.v-pagination .v-btn__overlay,
+.v-pagination .v-btn__underlay {
+    display: none;
+}
+
+.v-pagination .v-btn:hover:not(.v-btn--disabled) {
+    border-color: rgb(var(--v-theme-primary));
+    color: rgb(var(--v-theme-primary));
+}
+
+.v-pagination .v-pagination__item--is-active .v-btn {
+    border-color: rgb(var(--v-theme-primary));
+    background: rgb(var(--v-theme-primary));
+    color: #fff;
+}
+
+.v-pagination .v-btn--disabled {
+    opacity: 0.45;
+}

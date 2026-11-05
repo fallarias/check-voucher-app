@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 import VoucherPanel from '@/Components/VoucherPanel.vue';
 import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 
@@ -62,7 +62,8 @@ const pages = reactive({ waiting: 1, received: 1, 'to be advise': 1, release: 1 
 let searchTimer;
 watch(searchBox, (v) => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => (filters.query = v.trim()), 150);
+    // the clear button of the search field can set the value to null
+    searchTimer = setTimeout(() => (filters.query = String(v ?? '').trim()), 150);
 });
 
 watch(
@@ -140,6 +141,11 @@ function act(row, action) {
     );
 }
 
+/* ----- Sign out (was an Inertia <Link method="post" as="button">) ----- */
+function signOut() {
+    router.post(route('logout'));
+}
+
 /* ----- Add Check Number dialog ----- */
 const checkDialog = ref(null);
 
@@ -201,60 +207,90 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="today">
                     <span>{{ today }}</span>
-                    <Link :href="route('logout')" method="post" as="button" class="signout">
+                    <v-btn
+                        class="signout text-none"
+                        variant="outlined"
+                        color="white"
+                        rounded="lg"
+                        @click="signOut"
+                    >
                         Sign out
-                    </Link>
+                    </v-btn>
                 </div>
             </div>
         </header>
 
         <main class="container">
             <div class="tabs" role="tablist">
-                <button
+                <v-card
                     v-for="t in tabs"
                     :key="t.key"
-                    type="button"
                     class="tab"
+                    :class="{ selected: active === t.key }"
                     role="tab"
+                    tabindex="0"
                     :id="`tab-${t.slug}`"
                     :aria-controls="`panel-${t.slug}`"
                     :aria-selected="active === t.key"
+                    :elevation="active === t.key ? 6 : 2"
                     :style="{ '--tone': t.tone }"
                     @click="active = t.key"
+                    @keydown.enter.prevent="active = t.key"
+                    @keydown.space.prevent="active = t.key"
                 >
+                    <span class="bar" aria-hidden="true"></span>
                     <span class="count">{{ groups[t.key]?.length ?? 0 }}</span>
                     <span class="name">{{ t.label }}</span>
                     <span class="hint">{{ t.hint }}</span>
                     <span v-if="terms.length" class="found">{{ matches[t.key].length }} found</span>
-                </button>
+                </v-card>
             </div>
 
-            <div v-if="notice" class="notice" role="alert">{{ notice }}</div>
+            <v-alert
+                v-if="notice"
+                class="notice"
+                type="error"
+                variant="tonal"
+                density="comfortable"
+                rounded="lg"
+            >
+                {{ notice }}
+            </v-alert>
 
-            <div class="toolbar">
-                <label class="search">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="11" cy="11" r="7" />
-                        <path d="m20 20-3.5-3.5" />
-                    </svg>
-                    <input
-                        type="search"
-                        class="search-input"
-                        v-model="searchBox"
-                        placeholder="Search all tabs: DV, date check, particulars, office..."
-                        aria-label="Search vouchers in all tabs"
-                        autocomplete="off"
-                    />
-                </label>
+            <v-card class="toolbar" elevation="1">
+                <v-text-field
+                    v-model="searchBox"
+                    class="search toolbar-field"
+                    type="search"
+                    variant="outlined"
+                    density="compact"
+                    rounded="lg"
+                    color="primary"
+                    bg-color="surface"
+                    hide-details
+                    prepend-inner-icon="mdi-magnify"
+                    placeholder="Search all tabs: DV, date check, particulars, office..."
+                    aria-label="Search vouchers in all tabs"
+                    autocomplete="off"
+                />
 
-                <label class="per-page">
+                <div class="per-page">
                     <span>Show</span>
-                    <select v-model.number="filters.perPage" class="per-page-select" aria-label="Rows per page">
-                        <option v-for="n in PER_PAGE_OPTIONS" :key="n" :value="n">{{ n }}</option>
-                    </select>
+                    <v-select
+                        v-model="filters.perPage"
+                        class="per-page-select toolbar-field toolbar-field--sm"
+                        :items="PER_PAGE_OPTIONS"
+                        variant="outlined"
+                        density="compact"
+                        rounded="lg"
+                        color="primary"
+                        bg-color="surface"
+                        hide-details
+                        aria-label="Rows per page"
+                    />
                     <span>per page</span>
-                </label>
-            </div>
+                </div>
+            </v-card>
 
             <!-- keyed by tab so the panel fades in again when you switch -->
             <VoucherPanel
@@ -273,7 +309,7 @@ onBeforeUnmount(() => {
                 @add-check="openCheckDialog"
             />
 
-            <!-- native <dialog>; opened from the "Add Check Number" button -->
+            <!-- v-dialog; opened from the "Add Check Number" button -->
             <CheckNumberDialog ref="checkDialog" :rows="checkables" />
         </main>
     </div>
@@ -281,22 +317,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .page {
-    --navy: #14274e;
+    /* colors come from the Vuetify theme (app.js); the neutrals are not part of it */
+    --navy: rgb(var(--v-theme-primary));
+    --gold: rgb(var(--v-theme-secondary));
+    --danger: rgb(var(--v-theme-error));
+    --waiting: rgb(var(--v-theme-waiting));
+    --received: rgb(var(--v-theme-received));
+    --advise: rgb(var(--v-theme-advise));
+    --release: rgb(var(--v-theme-success));
+
     --navy-deep: #0d1b38;
     --ink: #1c2540;
     --muted: #6b7694;
     --line: #e4e8f0;
     --page: #eef1f6;
-    --surface: #ffffff;
-    --gold: #d4a53a;
-    --danger: #b42318;
-    --danger-soft: #fdeceb;
-
-    --waiting: #c27a12;
-    --received: #2563b8;
-    --advise: #6b4fbb;
-    --release: #23805a;
-    --release-soft: #e3f4ec;
 
     min-height: 100vh;
     background: var(--page);
@@ -311,6 +345,16 @@ onBeforeUnmount(() => {
     box-sizing: border-box;
 }
 
+/* Vuetify controls use the page font */
+.page :deep(.v-btn),
+.page :deep(.v-field),
+.page :deep(.v-alert),
+.page :deep(.v-chip),
+.page :deep(.v-input),
+.page :deep(.v-pagination) {
+    font-family: inherit;
+}
+
 .container {
     max-width: 1600px;
     margin: 0 auto;
@@ -320,7 +364,7 @@ onBeforeUnmount(() => {
 /* ----- Header band ----- */
 .hero {
     background:
-        radial-gradient(900px 260px at 85% -40%, rgba(212, 165, 58, 0.18), transparent 70%),
+        radial-gradient(900px 260px at 85% -40%, rgba(var(--v-theme-secondary), 0.18), transparent 70%),
         linear-gradient(160deg, var(--navy) 0%, var(--navy-deep) 100%);
     color: #fff;
     padding: 40px 0 96px;
@@ -357,25 +401,13 @@ h1 {
 }
 
 .signout {
-    padding: 9px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    border-radius: 8px;
-    background: transparent;
-    color: #fff;
-    font: inherit;
+    border-color: rgba(255, 255, 255, 0.35);
     font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease;
+    letter-spacing: normal;
 }
 
 .signout:hover {
     background: rgba(255, 255, 255, 0.12);
-}
-
-.signout:focus-visible,
-.tab:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
 }
 
 /* ----- Tabs as summary cards ----- */
@@ -387,24 +419,16 @@ h1 {
 }
 
 .tab {
-    position: relative;
-    display: block;
-    width: 100%;
     padding: 18px 22px;
-    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 14px;
-    box-shadow: 0 6px 18px rgba(20, 39, 78, 0.08);
     color: var(--ink);
-    font: inherit;
     text-align: left;
     cursor: pointer;
-    overflow: hidden;
     transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-.tab::before {
-    content: '';
+.tab .bar {
     position: absolute;
     left: 0;
     right: 0;
@@ -419,13 +443,19 @@ h1 {
     transform: translateY(-2px);
 }
 
-.tab[aria-selected='true'] {
+.tab.selected {
     border-color: var(--tone);
-    box-shadow: 0 10px 26px rgba(20, 39, 78, 0.14), 0 0 0 1px var(--tone);
+    outline: 1px solid var(--tone);
+    outline-offset: -1px;
 }
 
-.tab[aria-selected='true']::before {
+.tab.selected .bar {
     opacity: 1;
+}
+
+.tab:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
 }
 
 .tab .count {
@@ -437,7 +467,7 @@ h1 {
     color: var(--ink);
 }
 
-.tab[aria-selected='true'] .count {
+.tab.selected .count {
     color: var(--tone);
 }
 
@@ -465,11 +495,6 @@ h1 {
 /* ----- Notice, search and rows-per-page ----- */
 .notice {
     margin-top: 18px;
-    padding: 12px 16px;
-    border: 1px solid #f5c2be;
-    border-radius: 10px;
-    background: var(--danger-soft);
-    color: var(--danger);
     font-weight: 500;
 }
 
@@ -481,42 +506,13 @@ h1 {
     flex-wrap: wrap;
     margin-top: 18px;
     padding: 14px 22px;
-    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 14px;
-    box-shadow: 0 6px 18px rgba(20, 39, 78, 0.06);
 }
 
 .search {
-    position: relative;
     flex: 1 1 280px;
     max-width: 420px;
-}
-
-.search svg {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
-}
-
-.search-input {
-    width: 100%;
-    padding: 9px 12px 9px 38px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: #fff;
-    color: var(--ink);
-    font: inherit;
-}
-
-.search-input:focus,
-.per-page-select:focus {
-    outline: none;
-    border-color: var(--navy);
-    box-shadow: 0 0 0 3px rgba(20, 39, 78, 0.12);
 }
 
 .per-page {
@@ -528,13 +524,8 @@ h1 {
 }
 
 .per-page-select {
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: #fff;
-    color: var(--ink);
-    font: inherit;
-    cursor: pointer;
+    width: 104px;
+    flex: none;
 }
 
 @media (max-width: 760px) {
@@ -581,7 +572,7 @@ h1 {
 
 @media (prefers-reduced-motion: reduce) {
     .tab,
-    .signout {
+    .tab .bar {
         transition: none;
     }
 }

@@ -13,7 +13,32 @@ import * as directives from 'vuetify/directives';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Check Voucher System';
 
-const vuetify = createVuetify({ components, directives });
+const vuetify = createVuetify({
+    components,
+    directives,
+    // the old chevron (a plain down arrow) instead of Vuetify's small triangle
+    defaults: {
+        VSelect: { menuIcon: 'mdi-chevron-down' },
+        VCombobox: { menuIcon: 'mdi-chevron-down' },
+    },
+    theme: {
+        defaultTheme: 'light',
+        themes: {
+            light: {
+                dark: false,
+                colors: {
+                    primary: '#14274e',
+                    secondary: '#d4a53a',
+                    error: '#b42318',
+                    success: '#23805a',
+                    waiting: '#c27a12',
+                    received: '#2563b8',
+                    advise: '#6b4fbb',
+                },
+            },
+        },
+    },
+});
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,

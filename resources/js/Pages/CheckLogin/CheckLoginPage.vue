@@ -1,7 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Head, useForm, Link } from '@inertiajs/vue3';
-import ComboInput from '@/Components/ComboInput.vue';
 
 // Props expected from the controller:
 //   offices:  string[]  (office names)
@@ -12,6 +11,21 @@ const props = defineProps({
     docTypes: { type: Array, default: () => [] },
     submitters: { type: Array, default: () => [] },
 });
+
+// Same look for every field on this page (set once instead of on each field)
+const fieldDefaults = {
+    variant: 'outlined',
+    density: 'compact',
+    rounded: 'lg',
+    color: 'primary',
+    bgColor: 'surface',
+    hideDetails: true,
+};
+const defaults = {
+    VTextField: fieldDefaults,
+    VTextarea: fieldDefaults,
+    VCombobox: fieldDefaults,
+};
 
 // Each line is one document: type, amount and particulars.
 // `key` only gives Vue a stable identity for each line (it is not sent to the controller).
@@ -36,16 +50,31 @@ const form = useForm({
     items: [blankItem()],
 });
 
+// A combobox sends null when it is emptied; the form keeps '' like before
+const text = (v) => v ?? '';
+
 // ----- Auto-fill from earlier vouchers -----
 // The ID number box suggests ID numbers saved before ("12345 — Juan Dela Cruz").
 // When the ID number matches a saved one (picked from the list or typed in full),
 // the full name is filled in for you. You can still change it afterwards.
+// `title` is what ends up in the box (the ID number), `label` is what the list shows.
 const idOptions = computed(() =>
     props.submitters.map((s) => ({
-        value: s.id_number,
+        title: String(s.id_number),
+        value: String(s.id_number),
         label: `${s.id_number} — ${s.submitted_by}`,
     })),
 );
+
+// The list is searched by ID number and by name
+const idFilter = (value, query, item) => {
+    const q = String(query ?? '').trim().toLowerCase();
+    if (q === '') return true;
+    return (
+        String(value ?? '').toLowerCase().includes(q) ||
+        String(item?.raw?.label ?? '').toLowerCase().includes(q)
+    );
+};
 
 const nameById = computed(
     () => new Map(props.submitters.map((s) => [String(s.id_number).trim(), s.submitted_by])),
@@ -54,7 +83,7 @@ const nameById = computed(
 watch(
     () => form.id_number,
     (id) => {
-        const name = nameById.value.get(String(id).trim());
+        const name = nameById.value.get(String(id ?? '').trim());
         if (name) form.submitted_by = name;
     },
 );
@@ -80,6 +109,27 @@ const addItem = () => {
 const removeItem = (index) => {
     if (form.items.length > 1) form.items.splice(index, 1);
 };
+
+// ----- Amount with thousands separators: "1234567.5" -> "1,234,567.5" -----
+// Digits and one dot only, up to 2 decimals. The controller removes the commas
+// before it validates the amount.
+function formatAmount(raw) {
+    const s = String(raw ?? '').replace(/[^\d.]/g, '');
+    const dot = s.indexOf('.');
+    const whole = (dot === -1 ? s : s.slice(0, dot))
+        .replace(/^0+(?=\d)/, '')
+        .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+    if (dot === -1) return whole;
+
+    return `${whole}.${s.slice(dot + 1).replace(/\./g, '').slice(0, 2)}`;
+}
+
+function onAmountInput(item, e) {
+    const formatted = formatAmount(e.target.value);
+    e.target.value = formatted;
+    item.amount = formatted;
+}
 
 // Errors from Laravel arrive as "items.0.amount", "items.1.document_name", ...
 const itemError = (index, field) => !!form.errors[`items.${index}.${field}`];
@@ -121,9 +171,7 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
         <header class="hero">
             <div class="hero-top">
                 <Link :href="route('login')" class="back">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M19 12H5M12 19l-7-7 7-7" />
-                    </svg>
+                    <v-icon icon="mdi-arrow-left" size="18" />
                     Back to Login
                 </Link>
             </div>
@@ -137,199 +185,238 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
         </header>
 
         <main>
-            <form class="card" @submit.prevent="submit" novalidate>
-                <div v-if="firstError" class="notice error" role="alert">
-                    {{ firstError }}
-                </div>
-                <div v-else-if="saved" class="notice ok" role="status">
-                    Voucher saved. It is now in the waiting list.
-                </div>
+            <v-defaults-provider :defaults="defaults">
+                <v-card class="card" tag="form" elevation="3" novalidate @submit.prevent="submit">
+                    <v-alert
+                        v-if="firstError"
+                        class="notice"
+                        type="error"
+                        variant="tonal"
+                        density="comfortable"
+                        rounded="lg"
+                    >
+                        {{ firstError }}
+                    </v-alert>
+                    <v-alert
+                        v-else-if="saved"
+                        class="notice"
+                        type="success"
+                        variant="tonal"
+                        density="comfortable"
+                        rounded="lg"
+                        role="status"
+                    >
+                        Voucher saved. It is now in the waiting list.
+                    </v-alert>
 
-                <fieldset>
-                    <legend>Voucher details</legend>
-                    <div class="grid">
-                        <div class="field">
-                            <label for="id_number">ID NUMBER</label>
-                            <ComboInput
-                                id="id_number"
-                                v-model="form.id_number"
-                                :options="idOptions"
-                                placeholder="Type or pick a saved ID number"
-                                :invalid="!!form.errors.id_number"
-                            />
-                        </div>
-
-                        <div class="field">
-                            <label for="submitted_by">SUBMITTED BY (FULL NAME)</label>
-                            <input
-                                id="submitted_by"
-                                type="text"
-                                v-model="form.submitted_by"
-                                :aria-invalid="!!form.errors.submitted_by || undefined"
-                            />
-                        </div>
-
-                        <div class="field">
-                            <label for="office_name">OFFICE / COMPANY / DEPARTMENT</label>
-                            <ComboInput
-                                id="office_name"
-                                v-model="form.office_name"
-                                :options="offices"
-                                :invalid="!!form.errors.office_name"
-                            />
-                        </div>
-
-                        <div class="field">
-                            <label for="email">EMAIL</label>
-                            <input
-                                id="email"
-                                type="email"
-                                v-model="form.email"
-                                :aria-invalid="!!form.errors.email || undefined"
-                            />
-                        </div>
-
-                        <div class="field full">
-                            <label for="fund">FUND NAME</label>
-                            <input
-                                id="fund"
-                                type="text"
-                                v-model="form.fund"
-                                :aria-invalid="!!form.errors.fund || undefined"
-                            />
-                        </div>
-                    </div>
-                </fieldset>
-
-                <fieldset>
-                    <legend>Documents</legend>
-
-                    <div class="items">
-                        <div v-for="(item, i) in form.items" :key="item.key" class="item">
-                            <div v-if="form.items.length > 1" class="item-head">
-                                <span>Document {{ i + 1 }}</span>
-                                <button
-                                    type="button"
-                                    class="remove"
-                                    :aria-label="`Remove document ${i + 1}`"
-                                    @click="removeItem(i)"
+                    <fieldset>
+                        <legend>Voucher details</legend>
+                        <div class="grid">
+                            <div class="field">
+                                <label for="id_number">ID NUMBER</label>
+                                <v-combobox
+                                    id="id_number"
+                                    :model-value="form.id_number"
+                                    :items="idOptions"
+                                    :custom-filter="idFilter"
+                                    hide-no-data
+                                    placeholder="Type or pick a saved ID number"
+                                    :error="!!form.errors.id_number"
+                                    @update:model-value="(v) => (form.id_number = text(v))"
                                 >
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M18 6 6 18M6 6l12 12" />
-                                    </svg>
-                                </button>
+                                    <template #item="{ props: itemProps, item }">
+                                        <v-list-item v-bind="itemProps" :title="item.raw.label" />
+                                    </template>
+                                </v-combobox>
                             </div>
 
-                            <div class="grid">
-                                <div class="field">
-                                    <label :for="`date_check_${item.key}`">Date Check</label>
-                                    <input
-                                        :id="`date_check_${item.key}`"
-                                        v-model="item.date_check"
-                                        type="date"
-                                        :invalid="itemError(i, 'date_check')"
+                            <div class="field">
+                                <label for="submitted_by">SUBMITTED BY (FULL NAME)</label>
+                                <v-text-field
+                                    id="submitted_by"
+                                    v-model="form.submitted_by"
+                                    :error="!!form.errors.submitted_by"
+                                />
+                            </div>
+
+                            <div class="field">
+                                <label for="office_name">OFFICE / COMPANY / DEPARTMENT</label>
+                                <v-combobox
+                                    id="office_name"
+                                    :model-value="form.office_name"
+                                    :items="offices"
+                                    hide-no-data
+                                    placeholder="Type or pick from the list"
+                                    :error="!!form.errors.office_name"
+                                    @update:model-value="(v) => (form.office_name = text(v))"
+                                />
+                            </div>
+
+                            <div class="field">
+                                <label for="email">EMAIL</label>
+                                <v-text-field
+                                    id="email"
+                                    v-model="form.email"
+                                    type="email"
+                                    :error="!!form.errors.email"
+                                />
+                            </div>
+
+                            <div class="field full">
+                                <label for="fund">FUND NAME</label>
+                                <v-text-field
+                                    id="fund"
+                                    v-model="form.fund"
+                                    :error="!!form.errors.fund"
+                                />
+                            </div>
+                        </div>
+                    </fieldset>
+
+                    <fieldset>
+                        <legend>Documents</legend>
+
+                        <div class="items">
+                            <div v-for="(item, i) in form.items" :key="item.key" class="item">
+                                <div v-if="form.items.length > 1" class="item-head">
+                                    <span>Document {{ i + 1 }}</span>
+                                    <v-btn
+                                        class="remove"
+                                        icon="mdi-close"
+                                        variant="text"
+                                        size="small"
+                                        density="comfortable"
+                                        :aria-label="`Remove document ${i + 1}`"
+                                        @click="removeItem(i)"
                                     />
                                 </div>
 
-                                <div class="field">
-                                    <label :for="`dv_number_${item.key}`">DV No. Responsibility Center</label>
-                                    <input
-                                        :id="`dv_number_${item.key}`"
-                                        v-model="item.dv_number"
-                                        :invalid="itemError(i, 'dv_number')"
-                                    />
-                                </div>
+                                <div class="grid">
+                                    <div class="field">
+                                        <label :for="`date_check_${item.key}`">Date Check</label>
+                                        <v-text-field
+                                            :id="`date_check_${item.key}`"
+                                            v-model="item.date_check"
+                                            type="date"
+                                            :error="itemError(i, 'date_check')"
+                                        />
+                                    </div>
 
-                                <div class="field">
-                                    <label :for="`document_name_${item.key}`">DOCUMENT TYPE</label>
-                                    <ComboInput
-                                        :id="`document_name_${item.key}`"
-                                        v-model="item.document_name"
-                                        :options="docTypes"
-                                        :invalid="itemError(i, 'document_name')"
-                                    />
-                                </div>
+                                    <div class="field">
+                                        <label :for="`dv_number_${item.key}`">DV No. Responsibility Center</label>
+                                        <v-text-field
+                                            :id="`dv_number_${item.key}`"
+                                            v-model="item.dv_number"
+                                            :error="itemError(i, 'dv_number')"
+                                        />
+                                    </div>
 
-                                <div class="field">
-                                    <label :for="`amount_${item.key}`">AMOUNT</label>
-                                    <div class="peso">
-                                        <span>&#8369;</span>
-                                        <input
+                                    <div class="field">
+                                        <label :for="`document_name_${item.key}`">DOCUMENT TYPE</label>
+                                        <v-combobox
+                                            :id="`document_name_${item.key}`"
+                                            :model-value="item.document_name"
+                                            :items="docTypes"
+                                            hide-no-data
+                                            placeholder="Type or pick from the list"
+                                            :error="itemError(i, 'document_name')"
+                                            @update:model-value="(v) => (item.document_name = text(v))"
+                                        />
+                                    </div>
+
+                                    <div class="field">
+                                        <label :for="`amount_${item.key}`">AMOUNT</label>
+                                        <v-text-field
                                             :id="`amount_${item.key}`"
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            placeholder="0.00"
                                             v-model="item.amount"
-                                            :aria-invalid="itemError(i, 'amount') || undefined"
+                                            class="amount"
+                                            type="text"
+                                            inputmode="decimal"
+                                            prefix="₱"
+                                            placeholder="0.00"
+                                            persistent-placeholder
+                                            autocomplete="off"
+                                            :error="itemError(i, 'amount')"
+                                            @input="onAmountInput(item, $event)"
+                                        />
+                                    </div>
+
+                                    <div class="field">
+                                        <label :for="`payee_name_${item.key}`">PAYEE NAME</label>
+                                        <v-text-field
+                                            :id="`payee_name_${item.key}`"
+                                            v-model="item.payee_name"
+                                            :error="itemError(i, 'payee_name')"
+                                        />
+                                    </div>
+
+                                    <div class="field">
+                                        <label :for="`payee_email_${item.key}`">PAYEE EMAIL</label>
+                                        <v-text-field
+                                            :id="`payee_email_${item.key}`"
+                                            v-model="item.payee_email"
+                                            type="email"
+                                            :error="itemError(i, 'payee_email')"
+                                        />
+                                    </div>
+
+                                    <div class="field full">
+                                        <label :for="`particulars_${item.key}`">PARTICULARS</label>
+                                        <v-textarea
+                                            :id="`particulars_${item.key}`"
+                                            v-model="item.particulars"
+                                            rows="3"
+                                            auto-grow
+                                            :error="itemError(i, 'particulars')"
                                         />
                                     </div>
                                 </div>
-
-                                <div class="field">
-                                    <label :for="`payee_name_${item.key}`">PAYEE NAME</label>
-                                    <input
-                                        :id="`payee_name_${item.key}`"
-                                        type="text"
-                                        v-model="item.payee_name"
-                                        :aria-invalid="itemError(i, 'payee_name') || undefined"
-                                    />
-                                </div>
-
-                                <div class="field">
-                                    <label :for="`payee_email_${item.key}`">PAYEE EMAIL</label>
-                                    <input
-                                        :id="`payee_email_${item.key}`"
-                                        type="email"
-                                        v-model="item.payee_email"
-                                        :aria-invalid="itemError(i, 'payee_email') || undefined"
-                                    />
-                                </div>
-
-                                <div class="field full">
-                                    <label :for="`particulars_${item.key}`">PARTICULARS</label>
-                                    <textarea
-                                        :id="`particulars_${item.key}`"
-                                        v-model="item.particulars"
-                                        :aria-invalid="itemError(i, 'particulars') || undefined"
-                                    ></textarea>
-                                </div>
                             </div>
                         </div>
+
+                        <v-btn
+                            class="add text-none"
+                            variant="outlined"
+                            color="primary"
+                            rounded="lg"
+                            prepend-icon="mdi-plus"
+                            @click="addItem"
+                        >
+                            Add another document
+                        </v-btn>
+                    </fieldset>
+
+                    <div class="actions">
+                        <v-btn
+                            class="text-none"
+                            type="submit"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            size="large"
+                            :disabled="form.processing"
+                        >
+                            {{ form.processing ? 'Saving…' : 'Save voucher' }}
+                        </v-btn>
                     </div>
-
-                    <button type="button" class="add" @click="addItem">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M12 5v14M5 12h14" />
-                        </svg>
-                        Add another document
-                    </button>
-                </fieldset>
-
-                <div class="actions">
-                    <button type="submit" class="btn" :disabled="form.processing">
-                        {{ form.processing ? 'Saving…' : 'Save voucher' }}
-                    </button>
-                </div>
-            </form>
+                </v-card>
+            </v-defaults-provider>
         </main>
     </div>
 </template>
 
 <style scoped>
 .page {
-    --navy: #14274e;
+    /* colors come from the Vuetify theme (app.js); the neutrals are not part of it */
+    --navy: rgb(var(--v-theme-primary));
+    --gold: rgb(var(--v-theme-secondary));
+    --danger: rgb(var(--v-theme-error));
+
     --navy-deep: #0d1b38;
     --ink: #1c2540;
     --muted: #6b7694;
     --line: #e4e8f0;
     --page: #eef1f6;
-    --surface: #ffffff;
-    --gold: #d4a53a;
-    --danger: #b42318;
-    --danger-soft: #fdeceb;
-    --ok: #23805a;
-    --ok-soft: #e3f4ec;
 
     min-height: 100vh;
     background: var(--page);
@@ -344,10 +431,18 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
     box-sizing: border-box;
 }
 
+/* Vuetify controls use the page font */
+.page :deep(.v-btn),
+.page :deep(.v-field),
+.page :deep(.v-alert),
+.page :deep(.v-input) {
+    font-family: inherit;
+}
+
 /* ----- Header band ----- */
 .hero {
     background:
-        radial-gradient(900px 260px at 85% -40%, rgba(212, 165, 58, 0.18), transparent 70%),
+        radial-gradient(900px 260px at 85% -40%, rgba(var(--v-theme-secondary), 0.18), transparent 70%),
         linear-gradient(160deg, var(--navy) 0%, var(--navy-deep) 100%);
     color: #fff;
     padding: 40px 0 96px;
@@ -412,30 +507,14 @@ main {
 }
 
 .card {
-    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 14px;
-    box-shadow: 0 10px 26px rgba(20, 39, 78, 0.1);
     padding: 28px 32px 32px;
 }
 
 .notice {
     margin: 0 0 22px;
-    padding: 12px 16px;
-    border-radius: 10px;
     font-weight: 500;
-}
-
-.notice.error {
-    background: var(--danger-soft);
-    color: var(--danger);
-    border: 1px solid #f5c2be;
-}
-
-.notice.ok {
-    background: var(--ok-soft);
-    color: var(--ok);
-    border: 1px solid #b5e0cb;
 }
 
 fieldset {
@@ -474,64 +553,16 @@ legend {
 
 label {
     font-size: 13px;
+    margin-left: 10px;
     font-weight: 600;
 }
 
-input,
-textarea {
-    width: 100%;
-    padding: 10px 12px;
-    border: 1px solid #cfd6e4;
-    border-radius: 8px;
-    background: #fff;
-    color: var(--ink);
-    font: inherit;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-textarea {
-    min-height: 96px;
-    resize: vertical;
-}
-
-input::placeholder,
-textarea::placeholder {
-    color: #a3adc4;
-}
-
-input:hover,
-textarea:hover {
-    border-color: #aeb8cf;
-}
-
-input:focus,
-textarea:focus {
-    outline: none;
-    border-color: var(--navy);
-    box-shadow: 0 0 0 3px rgba(212, 165, 58, 0.35);
-}
-
-input[aria-invalid='true'],
-textarea[aria-invalid='true'] {
-    border-color: var(--danger);
-}
-
-.peso {
-    position: relative;
-}
-
-.peso span {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    font-weight: 600;
-}
-
-.peso input {
-    padding-left: 28px;
+.amount :deep(input) {
     font-variant-numeric: tabular-nums;
+}
+
+.amount :deep(.v-text-field__prefix) {
+    margin-left: 10px !important;
 }
 
 /* ----- Document lines ----- */
@@ -558,48 +589,25 @@ textarea[aria-invalid='true'] {
 }
 
 .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
     color: var(--muted);
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
 }
 
 .remove:hover {
-    background: var(--danger-soft);
     color: var(--danger);
 }
 
-.remove:focus-visible,
-.add:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
+.add:hover:not(:disabled) {
+    background: #eef1f6;
+    border-color: var(--navy);
 }
 
 .add {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
     margin-top: 14px;
     padding: 9px 14px;
-    border: 1px dashed #aeb8cf;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--navy);
-    font: inherit;
+    border-style: dashed;
+    border-color: #aeb8cf;
     font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.add:hover {
-    background: #eef1f6;
-    border-color: var(--navy);
+    letter-spacing: normal;
 }
 
 .actions {
@@ -608,34 +616,9 @@ textarea[aria-invalid='true'] {
     padding-top: 4px;
 }
 
-.btn {
-    padding: 11px 28px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--navy);
-    color: #fff;
-    font: inherit;
+.actions .v-btn {
     font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, transform 0.1s ease;
-}
-
-.btn:hover {
-    background: #1f3a73;
-}
-
-.btn:active {
-    transform: scale(0.97);
-}
-
-.btn:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
-}
-
-.btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
+    letter-spacing: normal;
 }
 
 @media (max-width: 640px) {
@@ -659,7 +642,7 @@ textarea[aria-invalid='true'] {
         grid-template-columns: 1fr;
     }
 
-    .actions .btn {
+    .actions .v-btn {
         width: 100%;
     }
 }
