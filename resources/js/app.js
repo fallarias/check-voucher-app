@@ -1,12 +1,19 @@
 import '../css/app.css';
 import './bootstrap';
+import 'vuetify/styles';
+import '@mdi/font/css/materialdesignicons.css'; // only if you installed @mdi/font
 
 import { createInertiaApp } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
+import { createVuetify } from 'vuetify';
+import * as components from 'vuetify/components';
+import * as directives from 'vuetify/directives';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+const appName = import.meta.env.VITE_APP_NAME || 'Check Voucher System';
+
+const vuetify = createVuetify({ components, directives });
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,
@@ -18,6 +25,7 @@ createInertiaApp({
     setup({ el, App, props, plugin }) {
         return createApp({ render: () => h(App, props) })
             .use(plugin)
+            .use(vuetify)
             .use(ZiggyVue)
             .mount(el);
     },
