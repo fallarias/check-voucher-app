@@ -15,6 +15,7 @@ use Illuminate\Mail\Mailables\Address;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class VoucherController extends Controller
@@ -112,6 +113,9 @@ class VoucherController extends Controller
         'release' => ['from' => 'to be advise', 'to' => 'release'],
     ];
 
+    /** Vouchers in these statuses can get a check number (Processing + To Be Advise). */
+    private const CHECKABLE_STATUSES = ['received', 'to be advise'];
+
     public function updateStatus(Request $request, Vouchers $voucher)
     {
         $data = $request->validate([
@@ -151,6 +155,91 @@ class VoucherController extends Controller
                 report($e); // a failed email must not undo the release
             }
         }
+
+        return redirect()->route('display.employee_homepage');
+    }
+
+    /**
+     * Saves check numbers typed in the "Add Check Number" dialog.
+     * Payload: checks = { "<voucher id>": "<check number>", ... }
+     *
+     * All or nothing: if any row has a problem, nothing is saved and the errors
+     * come back keyed "checks.<voucher id>" so the dialog can mark that row.
+     */
+    public function saveCheckNumbers(Request $request)
+    {
+        $data = $request->validate([
+            'checks'   => ['required', 'array', 'min:1', 'max:500'],
+            'checks.*' => ['required', 'string', 'regex:/^[0-9]{1,20}$/'],
+        ], [
+            'checks.required'   => 'Type at least one check number.',
+            'checks.min'        => 'Type at least one check number.',
+            'checks.max'        => 'You can save up to 500 check numbers at a time.',
+            'checks.*.required' => 'Please input a valid check number!',
+            'checks.*.regex'    => 'Digits only, up to 20 characters.',
+        ]);
+
+        $checks = $data['checks']; // voucher id => check number (string)
+        $userId = $request->user()->id;
+
+        DB::transaction(function () use ($checks, $userId) {
+            // Lock the rows so nobody else can fill them in while we check
+            $vouchers = Vouchers::whereIn('id', array_keys($checks))
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            // Check numbers that already belong to some voucher
+            $taken = Vouchers::whereIn('check_number', array_values($checks))
+                ->pluck('check_number')
+                ->map(fn ($n) => (string) $n)
+                ->all();
+
+            // DV numbers used by more than one voucher (dv_number is not unique in the table)
+            $duplicatedDvs = Vouchers::whereIn('dv_number', $vouchers->pluck('dv_number')->unique()->values()->all())
+                ->select('dv_number')
+                ->groupBy('dv_number')
+                ->havingRaw('COUNT(*) > 1')
+                ->pluck('dv_number')
+                ->all();
+
+            $errors = [];
+
+            foreach ($checks as $id => $number) {
+                $key     = "checks.{$id}";
+                $voucher = $vouchers->get($id);
+
+                // Never overwrite, and only Processing / To Be Advise vouchers
+                if (
+                    ! $voucher
+                    || ! in_array($voucher->status, self::CHECKABLE_STATUSES, true)
+                    || trim((string) $voucher->check_number) !== ''
+                ) {
+                    $errors[$key] = 'This voucher is no longer available. Please reopen the dialog.';
+                    continue;
+                }
+
+                if (in_array($voucher->dv_number, $duplicatedDvs, true)) {
+                    $errors[$key] = 'Duplicate DV number. Fix it first, then try again.';
+                    continue;
+                }
+
+                // Typed twice in this batch, or already saved on another voucher
+                if (count(array_keys($checks, $number, true)) > 1 || in_array($number, $taken, true)) {
+                    $errors[$key] = 'Check number already exists';
+                }
+            }
+
+            if ($errors) {
+                throw ValidationException::withMessages($errors); // nothing has been written yet
+            }
+
+            foreach ($checks as $id => $number) {
+                $vouchers->get($id)->update(['check_number' => $number]);
+
+                AuditLogs::checkNumberAdded($id, $userId, $number);
+            }
+        });
 
         return redirect()->route('display.employee_homepage');
     }

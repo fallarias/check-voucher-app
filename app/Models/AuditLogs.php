@@ -43,6 +43,11 @@ class AuditLogs extends Model
         return self::add('Voucher is ready for release and claiming by the payee.', 'Releasing', $voucherId, $userId);
     }
 
+    public static function checkNumberAdded(int $voucherId, int $userId, string $checkNumber): self
+    {
+        return self::add("Check number {$checkNumber} added to the voucher.", 'Check Number', $voucherId, $userId);
+    }
+
     private static function add(string $message, string $type, int $voucherId, ?int $userId = null): self
     {
         return self::create([

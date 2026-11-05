@@ -2,13 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import VoucherPanel from '@/Components/VoucherPanel.vue';
+import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 
 // Props from EmployeeVoucherController@index:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
 //   today:  string  (already formatted, Asia/Manila)
+//   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 const props = defineProps({
     groups: { type: Object, required: true },
     today: { type: String, default: '' },
+    checkables: { type: Array, default: () => [] },
 });
 
 // `key` is the status saved in the database; `slug` is used for element ids (no spaces)
@@ -137,14 +140,22 @@ function act(row, action) {
     );
 }
 
+/* ----- Add Check Number dialog ----- */
+const checkDialog = ref(null);
+
+function openCheckDialog() {
+    checkDialog.value?.open();
+}
+
 /* ----- Auto-refresh: reloads only the `groups` prop ----- */
 const REFRESH_MS = 3000;
 let refreshing = false;
 let refreshTimer;
 
 function refresh() {
-    // skip when the browser tab isn't visible, or while a button press is being saved
-    if (document.hidden || refreshing || processing.value !== null) return;
+    // skip when the browser tab isn't visible, while a button press is being saved,
+    // or while the check number dialog is open (its own reload must not be interrupted)
+    if (document.hidden || refreshing || processing.value !== null || checkDialog.value?.isOpen) return;
 
     router.reload({
         only: ['groups'],
@@ -259,7 +270,11 @@ onBeforeUnmount(() => {
                 :per-page="filters.perPage"
                 :busy-id="processing"
                 @act="act"
+                @add-check="openCheckDialog"
             />
+
+            <!-- native <dialog>; opened from the "Add Check Number" button -->
+            <CheckNumberDialog ref="checkDialog" :rows="checkables" />
         </main>
     </div>
 </template>

@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act']);
+const emit = defineEmits(['update:page', 'act', 'add-check']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -23,6 +23,9 @@ const ACTIONS = {
     'to be advise': { label: 'Release Voucher', action: 'release' },
 };
 const action = computed(() => ACTIONS[props.tabKey] ?? null);
+
+// "Add Check Number" only on Processing and To Be Advise
+const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
 
 const money = (n) =>
     Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -77,7 +80,12 @@ const info = computed(() => {
         <div class="panel-head">
             <i class="dot"></i>
             <h2>{{ label }} vouchers</h2>
-            <span>{{ total }} total</span>
+            <div class="head-right">
+                <button v-if="canAddCheck" type="button" class="btn btn-sm" @click="emit('add-check')">
+                    Add Check Number
+                </button>
+                <span>{{ total }} total</span>
+            </div>
         </div>
 
         <div class="table-wrap">
@@ -212,8 +220,14 @@ const info = computed(() => {
     font-weight: 600;
 }
 
-.panel-head span {
+.head-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
     margin-left: auto;
+}
+
+.head-right span {
     color: var(--muted);
     font-size: 13px;
 }
@@ -320,6 +334,11 @@ tbody tr:hover td.empty {
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.btn-sm {
+    padding: 7px 14px;
+    font-size: 13px;
 }
 
 .btn:hover:not(:disabled) {

@@ -68,7 +68,38 @@ class PageController extends Controller
         return Inertia::render('Employee/EmployeeHomePage', [
             'groups' => $groups,
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
+
+            // Only built when the page asks for it (router.reload({ only: ['checkables'] })),
+            // so the 3-second auto-refresh never pays for it.
+            'checkables' => Inertia::optional(fn () => $this->checkables()),
         ]);
+    }
+
+    /**
+     * Vouchers that can still get a check number: Processing or To Be Advise, no check number yet.
+     * The dialog groups them by document type / fund name in the browser.
+     */
+    private function checkables(): array
+    {
+        return Vouchers::with(['document:id,name', 'fund:id,name'])
+            ->whereIn('status', ['received', 'to be advise'])
+            ->where(function ($q) {
+                $q->whereNull('check_number')->orWhere('check_number', '');
+            })
+            ->orderBy('dv_number')
+            ->get()
+            ->map(fn (Vouchers $v) => [
+                'id'          => $v->id,
+                'dv_number'   => $v->dv_number,
+                'particulars' => $v->particulars,
+                'document'    => $v->document?->name,
+                // the placeholder fund is not an option in the dialog
+                'fund'        => strtolower(trim((string) $v->fund?->name)) === 'no fund name'
+                    ? null
+                    : $v->fund?->name,
+            ])
+            ->values()
+            ->all();
     }
 
     //Authenticated Admin Pages

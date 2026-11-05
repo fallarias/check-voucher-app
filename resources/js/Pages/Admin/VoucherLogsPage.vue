@@ -36,6 +36,8 @@ function badgeClass(type) {
             return 'badge-advice';
         case 'releasing':
             return 'badge-released';
+        case 'check number':
+            return 'badge-released';
         default:
             return 'badge-default';
     }
