@@ -8,9 +8,10 @@ const props = defineProps({
     rows: { type: Array, default: () => [] },
 });
 
-const dialog = ref(null);
+const show = ref(false); // v-model of the <v-dialog>
 const scroller = ref(null);
-const isOpen = ref(false);
+const groupSelect = ref(null);
+const isOpen = ref(false); // true from open() until the dialog has finished closing
 const loading = ref(false);
 
 const selected = ref(''); // key of the chosen Document Type / Fund Name
@@ -182,7 +183,7 @@ function submit() {
     });
 }
 
-/* ----- Open / close the native <dialog> ----- */
+/* ----- Open / close the <v-dialog> (v-model="show") ----- */
 function open() {
     selected.value = '';
     clearSearch();
@@ -191,7 +192,7 @@ function open() {
     form.clearErrors();
 
     isOpen.value = true;
-    dialog.value?.showModal();
+    show.value = true;
 
     // load the lazy `checkables` prop
     loading.value = true;
@@ -204,19 +205,19 @@ function open() {
 }
 
 function close() {
-    dialog.value?.close();
+    show.value = false;
 }
 
-// runs for Cancel, Esc, backdrop click and after a successful save
+// the content exists now: focus the first field (what the native dialog did by itself)
+function onEntered() {
+    groupSelect.value?.focus();
+}
+
+// runs after the dialog has finished closing (Cancel or after a successful save)
 function onClosed() {
     isOpen.value = false;
     form.reset();
     form.clearErrors();
-}
-
-function onBackdrop(e) {
-    // a click on the dimmed area lands on the <dialog> element itself
-    if (e.target === e.currentTarget) close();
 }
 
 // the page pauses its auto-refresh while this is true
@@ -224,14 +225,17 @@ defineExpose({ open, isOpen });
 </script>
 
 <template>
-    <dialog
-        ref="dialog"
-        class="popup"
-        aria-labelledby="check-title"
-        @close="onClosed"
-        @click="onBackdrop"
+    <v-dialog
+        v-model="show"
+        persistent
+        scrollable
+        max-width="760"
+        scrim="#0d1b38"
+        opacity="0.55"
+        @after-enter="onEntered"
+        @after-leave="onClosed"
     >
-        <div class="popup-content">
+        <v-card class="popup-card">
             <form @submit.prevent="submit" autocomplete="off" novalidate>
                 <div class="popup-head">
                     <h3 id="check-title">Add check numbers</h3>
@@ -242,7 +246,7 @@ defineExpose({ open, isOpen });
 
                 <div class="fld">
                     <label for="check-group">Document Type / Fund Name</label>
-                    <select id="check-group" v-model="selected" :disabled="groups.length === 0">
+                    <select id="check-group" ref="groupSelect" v-model="selected" :disabled="groups.length === 0">
                         <option value="" disabled>Select a document type or fund name</option>
                         <option v-for="g in groups" :key="g.key" :value="g.key">
                             {{ g.name }} ({{ g.rows.length }})
@@ -335,55 +339,37 @@ defineExpose({ open, isOpen });
                     </button>
                 </div>
             </form>
-        </div>
-    </dialog>
+        </v-card>
+    </v-dialog>
 </template>
 
 <style scoped>
-/* Colors come from the variables on .page in EmployeeHomePage.vue */
-.popup {
-    width: 760px;
-    max-width: calc(100% - 32px);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    overflow: visible;
-}
+/* v-dialog moves its content outside .page, so the colors are defined here on the card
+   (same variables and values as .page in EmployeeHomePage.vue). */
+.popup-card {
+    --navy: #14274e;
+    --ink: #1c2540;
+    --muted: #6b7694;
+    --line: #e4e8f0;
+    --gold: #d4a53a;
+    --danger: #b42318;
+    --danger-soft: #fdeceb;
 
-.popup::backdrop {
-    background: rgba(13, 27, 56, 0.55);
-}
-
-.popup[open] .popup-content {
-    animation: pop-in 0.25s ease both;
-}
-
-@keyframes pop-in {
-    from {
-        opacity: 0;
-        transform: translateY(12px) scale(0.98);
-    }
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
-
-.popup-content {
-    width: 100%;
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
     padding: 26px;
+    overflow-y: auto;
     background: #fff;
     color: var(--ink);
     border-radius: 14px;
     border-top: 4px solid var(--gold);
     box-shadow: 0 24px 60px rgba(5, 12, 30, 0.4);
+    font-family: 'Public Sans', 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
     font-size: 14px;
     line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
 }
 
-.popup-content * {
+.popup-card,
+.popup-card * {
     box-sizing: border-box;
 }
 
@@ -625,7 +611,7 @@ tr.spacer td {
 }
 
 @media (max-width: 640px) {
-    .popup-content {
+    .popup-card {
         padding: 18px;
     }
 
@@ -636,10 +622,6 @@ tr.spacer td {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .popup[open] .popup-content {
-        animation: none;
-    }
-
     .btn {
         transition: none;
     }

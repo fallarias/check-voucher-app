@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import Pagination from '@/Components/Pagination.vue';
@@ -118,35 +118,13 @@ function generatePassword(len = 12) {
 
 const firstError = (form) => Object.values(form.errors)[0] || '';
 
-/* ----- Popups: native <dialog> elements -----
-   showModal() puts the dialog in the browser's top layer with its own backdrop and keeps
-   Tab inside it. The @close event keeps our state in sync. Esc (@cancel), the Cancel button,
-   a click outside and a successful save all go through closeWithAnimation(). */
-function onBackdrop(e, close) {
-    // a click on the dimmed area outside the box lands on the <dialog> element itself
-    if (e.target === e.currentTarget) close();
-}
-
-const CLOSE_MS = 500; // keep in step with the 0.5s animations in the CSS below
-
-// Plays the "pop out" animation first, then really closes the dialog
-function closeWithAnimation(dialog) {
-    if (!dialog || !dialog.open || dialog.classList.contains('closing')) return;
-
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        dialog.close();
-        return;
-    }
-
-    dialog.classList.add('closing');
-    setTimeout(() => {
-        dialog.classList.remove('closing');
-        dialog.close();
-    }, CLOSE_MS);
-}
+/* ----- Popups: Vuetify <v-dialog> -----
+   Each one is opened and closed with a v-model boolean. Both are `persistent`
+   (typed data), so only the Cancel button or a successful save closes them.
+   @after-enter focuses the field once the content exists; @after-leave cleans up. */
 
 /* ----- Reset password popup ----- */
-const resetDialog = ref(null);
+const resetOpen = ref(false);
 const resetUser = ref(null); // the row the popup is for
 const resetForm = useForm({ new_password: '' });
 const resetShow = ref(false);
@@ -157,15 +135,18 @@ function openReset(user) {
     resetForm.reset();
     resetForm.clearErrors();
     resetShow.value = false;
-    resetDialog.value.showModal();
-    nextTick(() => resetInput.value?.focus());
+    resetOpen.value = true;
 }
 
 function closeReset() {
-    closeWithAnimation(resetDialog.value);
+    resetOpen.value = false;
 }
 
-// Runs after the dialog closed (Cancel, Esc, backdrop click or a successful save)
+function onResetEntered() {
+    resetInput.value?.focus();
+}
+
+// Runs after the dialog finished closing (Cancel or a successful save)
 function onResetClosed() {
     resetUser.value = null;
     resetForm.reset();
@@ -179,7 +160,7 @@ function submitReset() {
 }
 
 /* ----- Add account popup ----- */
-const addDialog = ref(null);
+const addOpen = ref(false);
 const addForm = useForm({ name: '', email: '', password: '' });
 const addShow = ref(false);
 const addNameInput = ref(null);
@@ -188,12 +169,15 @@ function openAdd() {
     addForm.reset();
     addForm.clearErrors();
     addShow.value = false;
-    addDialog.value.showModal();
-    addNameInput.value?.focus();
+    addOpen.value = true;
 }
 
 function closeAdd() {
-    closeWithAnimation(addDialog.value);
+    addOpen.value = false;
+}
+
+function onAddEntered() {
+    addNameInput.value?.focus();
 }
 
 function onAddClosed() {
@@ -364,15 +348,16 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
         </section>
 
         <!-- Add account popup -->
-        <dialog
-            ref="addDialog"
-            class="popup"
-            aria-labelledby="add-title"
-            @close="onAddClosed"
-            @cancel.prevent="closeAdd"
-            @click="onBackdrop($event, closeAdd)"
+        <v-dialog
+            v-model="addOpen"
+            persistent
+            max-width="400"
+            scrim="#0d1b38"
+            opacity="0.55"
+            @after-enter="onAddEntered"
+            @after-leave="onAddClosed"
         >
-            <div class="popup-content">
+            <v-card class="popup-card">
                 <form @submit.prevent="submitAdd" autocomplete="off" novalidate>
                     <div class="popup-head">
                         <span class="avatar">+</span>
@@ -426,19 +411,20 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
                         </button>
                     </div>
                 </form>
-            </div>
-        </dialog>
+            </v-card>
+        </v-dialog>
 
         <!-- Reset password popup (one for every row; the button fills in who it is for) -->
-        <dialog
-            ref="resetDialog"
-            class="popup"
-            aria-labelledby="popup-title"
-            @close="onResetClosed"
-            @cancel.prevent="closeReset"
-            @click="onBackdrop($event, closeReset)"
+        <v-dialog
+            v-model="resetOpen"
+            persistent
+            max-width="400"
+            scrim="#0d1b38"
+            opacity="0.55"
+            @after-enter="onResetEntered"
+            @after-leave="onResetClosed"
         >
-            <div v-if="resetUser" class="popup-content">
+            <v-card v-if="resetUser" class="popup-card">
                 <form @submit.prevent="submitReset" autocomplete="off" novalidate>
                     <div class="popup-head">
                         <span class="avatar">{{ resetUser.initials }}</span>
@@ -480,8 +466,8 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
                         </button>
                     </div>
                 </form>
-            </div>
-        </dialog>
+            </v-card>
+        </v-dialog>
     </AdminLayout>
 </template>
 
@@ -591,98 +577,78 @@ tr.off .who strong {
     flex-wrap: wrap;
 }
 
-/* ----- Popups ----- */
-/* A native <dialog> sits in the top layer; its dimmed background is ::backdrop */
-.popup {
-    width: 400px;
-    max-width: calc(100% - 32px);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    overflow: visible;
-}
+/* ----- Popups (<v-dialog> + <v-card>) -----
+   v-dialog moves its content outside .admin, so the colors, font and the .btn look
+   from AdminLayout (every rule there starts with .admin) are set here on the card. */
+.popup-card {
+    --navy: #14274e;
+    --ink: #1c2540;
+    --muted: #6b7694;
+    --gold: #d4a53a;
+    --danger: #b42318;
 
-.popup::backdrop {
-    background: rgba(13, 27, 56, 0.55);
-}
-
-/* Pop in and out in 0.5s. Closing happens in two steps (see closeWithAnimation)
-   so the exit animation has time to play before the dialog is really closed. */
-.popup[open] .popup-content {
-    animation: pop-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-
-.popup[open]::backdrop {
-    animation: fade-in 0.5s ease both;
-}
-
-.popup.closing .popup-content {
-    animation: pop-out 0.5s cubic-bezier(0.5, 0, 0.75, 0) both;
-}
-
-.popup.closing::backdrop {
-    animation: fade-out 0.5s ease both;
-}
-
-@keyframes pop-in {
-    from {
-        opacity: 0;
-        transform: scale(0.8) translateY(24px);
-    }
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
-
-@keyframes pop-out {
-    from {
-        opacity: 1;
-        transform: none;
-    }
-    to {
-        opacity: 0;
-        transform: scale(0.85) translateY(16px);
-    }
-}
-
-@keyframes fade-in {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-
-@keyframes fade-out {
-    from {
-        opacity: 1;
-    }
-    to {
-        opacity: 0;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .popup[open] .popup-content,
-    .popup[open]::backdrop,
-    .popup.closing .popup-content,
-    .popup.closing::backdrop {
-        animation: none;
-    }
-}
-
-.popup-content {
-    width: 100%;
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
     padding: 26px;
+    overflow-y: auto;
     background: #fff;
     color: var(--ink);
     border-radius: 14px;
     border-top: 4px solid var(--gold);
     box-shadow: 0 24px 60px rgba(5, 12, 30, 0.4);
+    font-family: 'Public Sans', 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+
+.popup-card,
+.popup-card * {
+    box-sizing: border-box;
+}
+
+.popup-card .btn {
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--navy);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.popup-card .btn:hover:not(:disabled) {
+    background: #1f3a73;
+}
+
+.popup-card .btn:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.popup-card .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.popup-card .btn-light {
+    background: #fff;
+    color: var(--navy);
+    border: 1px solid #cfd6e4;
+}
+
+.popup-card .btn-light:hover:not(:disabled) {
+    background: #f3f5fa;
+}
+
+.popup-card .btn:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .popup-card .btn {
+        transition: none;
+    }
 }
 
 .popup-head {
