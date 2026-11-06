@@ -1,13 +1,26 @@
 <script setup>
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 
-defineProps({
+const props = defineProps({
     title: { type: String, required: true },
     subtitle: { type: String, default: '' },
     today: { type: String, default: '' },
     backHref: { type: String, default: '' },
     backLabel: { type: String, default: '' },
 });
+
+// The back button keeps a real href (right-click / open in new tab still work),
+// but a normal click goes through Inertia so the page does not reload.
+function goBack(e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0) return;
+    e.preventDefault();
+    router.visit(props.backHref);
+}
+
+// Was <Link method="post" as="button">: same request, same result
+function signOut() {
+    router.post(route('logout'));
+}
 </script>
 
 <template>
@@ -29,8 +42,26 @@ defineProps({
                 </div>
                 <div class="today">
                     <span>{{ today }}</span>
-                    <Link v-if="backHref" :href="backHref" class="ghost">&larr; {{ backLabel }}</Link>
-                    <Link :href="route('logout')" method="post" as="button" class="ghost">Sign out</Link>
+                    <v-btn
+                        v-if="backHref"
+                        class="ghost text-none"
+                        variant="outlined"
+                        color="white"
+                        rounded="lg"
+                        :href="backHref"
+                        @click="goBack"
+                    >
+                        &larr; {{ backLabel }}
+                    </v-btn>
+                    <v-btn
+                        class="ghost text-none"
+                        variant="outlined"
+                        color="white"
+                        rounded="lg"
+                        @click="signOut"
+                    >
+                        Sign out
+                    </v-btn>
                 </div>
             </div>
         </header>
@@ -44,6 +75,8 @@ defineProps({
 <!--
     Not scoped on purpose: the two admin pages share this look (header band, summary cards,
     toolbar, panel, table, buttons). Every rule starts with .admin so nothing leaks elsewhere.
+    ManageAccounts.vue still uses the plain classes (.tab, .toolbar, .search, .per-page,
+    .btn, .btn-light ...), so they stay. The block at the bottom is the Vuetify part.
 -->
 <style>
 .admin {
@@ -138,6 +171,12 @@ defineProps({
 
 .admin .ghost:hover {
     background: rgba(255, 255, 255, 0.12);
+}
+
+/* the old look has no extra hover layer, only the background above */
+.admin .ghost .v-btn__overlay,
+.admin .ghost .v-btn__underlay {
+    display: none;
 }
 
 /* ----- Summary cards ----- */
@@ -407,7 +446,7 @@ defineProps({
     white-space: nowrap;
 }
 
-/* ----- Buttons ----- */
+/* ----- Buttons (plain buttons: ManageAccounts and its dialogs still use these) ----- */
 .admin .btn {
     padding: 9px 16px;
     border: 0;
@@ -448,6 +487,56 @@ defineProps({
 .admin .ghost:focus-visible {
     outline: 3px solid var(--gold);
     outline-offset: 2px;
+}
+
+/* ----- Vuetify parts on admin pages (v-btn, v-card, v-data-table, fields, pagination) -----
+   Same idea as app.css: plain rules, no !important. Everything starts with .admin, and the
+   table selectors are written out (.v-table__wrapper > table > tbody > tr > td) so they win
+   over the Vuetify cell styles. Page-specific column widths stay in each page. */
+.admin .v-btn,
+.admin .v-field,
+.admin .v-chip,
+.admin .v-input,
+.admin .v-pagination,
+.admin .v-table {
+    font-family: inherit;
+}
+
+.admin .v-card {
+    color: var(--ink);
+}
+
+.admin .v-table {
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+/* Vuetify cells have no vertical padding; this restores the original 14px / 10px */
+.admin .v-table__wrapper > table > thead > tr > th,
+.admin .v-table__wrapper > table > tbody > tr > td {
+    height: auto;
+    padding: 14px 10px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+}
+
+.admin .v-table__wrapper > table > thead > tr > th {
+    background: #f7f9fc;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.admin .v-table__wrapper > table > tbody > tr:last-child > td {
+    border-bottom: 0;
+}
+
+/* disabled Vuetify buttons on admin pages (the plain .btn above already uses 0.45) */
+.admin .v-btn--disabled {
+    opacity: 0.45;
 }
 
 @media (max-width: 760px) {

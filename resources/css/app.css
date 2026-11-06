@@ -241,3 +241,46 @@
 .v-pagination .v-btn--disabled {
     opacity: 0.45;
 }
+
+/* With only one page, Vuetify disables the page button and greys it out.
+   Keep the current page looking active (navy, white number). */
+.v-pagination__item--is-active .v-btn.v-btn--disabled {
+    opacity: 1 !important;
+    background: rgb(var(--v-theme-primary)) !important;
+    color: #fff !important;
+}
+
+/* SweetAlert popup: bright, rounded like the cards */
+.swal2-popup.swal-rounded {
+    background: #fff;
+    color: #1c2540;                       /* body text: dark navy-ink instead of gray */
+    border-radius: 14px;
+    border-top: 4px solid #d4a53a;        /* same gold top edge as the app's dialogs */
+    font-family: 'Public Sans', 'Segoe UI', system-ui, Arial, sans-serif;
+}
+
+.swal2-popup.swal-rounded .swal2-title {
+    color: #14274e;
+    font-weight: 700;
+}
+
+.swal2-popup.swal-rounded .swal2-html-container {
+    color: #1c2540;
+}
+
+.swal2-popup.swal-rounded .swal2-styled {
+    border-radius: 8px;
+    font-weight: 600;
+    color: #fff;                          /* button text pure white */
+}
+
+/* Cancel button: white background, navy text */
+.swal2-popup.swal-rounded .swal2-cancel {
+    background: #fff;
+    color: #14274e;
+    border: 1px solid #cfd6e4;
+}
+
+.swal2-popup.swal-rounded .swal2-cancel:hover {
+    background: #f3f5fa;
+}

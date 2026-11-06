@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
-import Pagination from '@/Components/Pagination.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
+import Swal from 'sweetalert2';
 
 // Props from Admin\AccountController@index:
 //   users: { id, name, email, role, status, is_me }[]
@@ -63,7 +63,50 @@ const filtered = computed(() =>
     }),
 );
 
+// pages / current page / first row index of the filtered list
 const view = computed(() => paginate(filtered.value));
+
+/* ----- Table (v-data-table gets the whole filtered list and cuts the page itself) -----
+   Row numbers run down the whole result list, so page 2 starts at 11, 21, ... */
+const numbered = computed(() => filtered.value.map((r, i) => ({ ...r, n: i + 1 })));
+
+// If rows disappear (search, filter card) and the page no longer exists, step back
+watch(
+    () => view.value.current,
+    (v) => {
+        if (v !== page.value) page.value = v;
+    },
+    { immediate: true },
+);
+
+// The search field can send null when it is cleared; the composable expects a string
+const onSearch = (v) => (searchBox.value = v ?? '');
+
+// Sorting is off on every column: the order is exactly what the controller sent
+const col = (title, key, cls) => ({
+    title,
+    key,
+    sortable: false,
+    align: 'center',
+    headerProps: { class: cls },
+    cellProps: { class: cls },
+});
+
+const headers = [
+    col('#', 'n', 'num'),
+    col('Account', 'account', 'col-account'),
+    col('Role', 'role', 'col-role'),
+    col('Status', 'status', 'col-status'),
+    col('Action', 'actions', 'last'),
+];
+
+const info = computed(() => {
+    const total = filtered.value.length;
+    const to = Math.min(view.value.start + filters.perPage, total);
+    let text = `Showing ${view.value.start + 1}–${to} of ${total}`;
+    if (total !== rows.value.length) text += ` (filtered from ${rows.value.length})`;
+    return text;
+});
 
 /* ----- Banner (green after an action, red for a problem) ----- */
 const notice = ref({ type: '', text: '' });
@@ -86,12 +129,24 @@ watch(
 /* ----- Activate / deactivate ----- */
 const busyId = ref(null);
 
-function setStatus(user, status) {
-    if (
-        status === 'Inactive' &&
-        !window.confirm('Deactivate this account? The user will no longer be able to sign in.')
-    ) {
-        return;
+async function setStatus(user, status) {
+    if (status === 'Inactive') {
+        const result = await Swal.fire({
+            title: 'Deactivate this account?',
+            text: 'The user will no longer be able to sign in.',
+            icon: 'warning',
+            iconColor: '#d4a53a',                 // stronger gold icon (was pale orange)
+            backdrop: 'rgba(13, 27, 56, 0.3)',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, deactivate',
+            cancelButtonText: 'Cancel',
+            reverseButtons: true,
+            focusCancel: true,
+            confirmButtonColor: '#14274e',
+            customClass: { popup: 'swal-rounded' },
+        });
+
+        if (!result.isConfirmed) return;
     }
 
     busyId.value = user.id;
@@ -204,54 +259,72 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
         back-label="Voucher Logs"
     >
         <div class="tabs" role="group" aria-label="Filter accounts">
-            <button
+            <v-card
                 v-for="c in cards"
                 :key="c.key"
-                type="button"
-                class="tab"
+                class="filter-card"
+                elevation="0"
+                role="button"
+                tabindex="0"
                 :aria-pressed="card === c.key"
                 :style="{ '--tone': c.tone }"
                 @click="card = c.key"
+                @keydown.enter.prevent="card = c.key"
+                @keydown.space.prevent="card = c.key"
             >
+                <span class="bar" aria-hidden="true"></span>
                 <span class="count">{{ c.count }}</span>
                 <span class="name">{{ c.label }}</span>
                 <span class="hint">{{ c.hint }}</span>
-            </button>
+            </v-card>
         </div>
 
         <div v-if="notice.text" class="banner" :class="notice.type" :role="notice.type === 'bad' ? 'alert' : 'status'">
             {{ notice.text }}
         </div>
 
-        <div class="toolbar">
-            <label class="search">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" />
-                </svg>
-                <input
-                    type="search"
-                    class="search-input"
-                    v-model="searchBox"
-                    placeholder="Search name, email or role..."
-                    aria-label="Search accounts"
-                    autocomplete="off"
-                />
-            </label>
+        <v-card class="toolbar" elevation="0">
+            <v-text-field
+                :model-value="searchBox"
+                class="acc-search toolbar-field"
+                type="search"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="primary"
+                bg-color="surface"
+                hide-details
+                prepend-inner-icon="mdi-magnify"
+                placeholder="Search name, email or role..."
+                aria-label="Search accounts"
+                autocomplete="off"
+                @update:model-value="onSearch"
+            />
 
             <div class="tools">
-                <label class="per-page">
+                <div class="per-page">
                     <span>Show</span>
-                    <select v-model.number="filters.perPage" class="per-page-select" aria-label="Rows per page">
-                        <option v-for="n in PER_PAGE_OPTIONS" :key="n" :value="n">{{ n }}</option>
-                    </select>
+                    <v-select
+                        v-model="filters.perPage"
+                        class="acc-per-page toolbar-field toolbar-field--sm"
+                        :items="PER_PAGE_OPTIONS"
+                        variant="outlined"
+                        density="compact"
+                        rounded="lg"
+                        color="primary"
+                        bg-color="surface"
+                        hide-details
+                        aria-label="Rows per page"
+                    />
                     <span>per page</span>
-                </label>
-                <button type="button" class="btn" @click="openAdd">+ Add account</button>
+                </div>
+                <v-btn class="text-none" color="primary" variant="flat" rounded="lg" @click="openAdd">
+                    + Add account
+                </v-btn>
             </div>
-        </div>
+        </v-card>
 
-        <section class="panel">
+        <v-card class="panel" elevation="0">
             <div class="panel-head">
                 <i class="dot"></i>
                 <h2>All accounts</h2>
@@ -260,92 +333,108 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 
             <div v-if="rows.length === 0" class="empty">No records found!</div>
 
-            <template v-else>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th class="num">#</th>
-                                <th class="col-account">Account</th>
-                                <th class="col-role">Role</th>
-                                <th class="col-status">Status</th>
-                                <th class="last">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="(r, i) in view.items" :key="r.id" :class="{ off: !r.isActive }">
-                                <!-- numbered down the whole result list, so page 2 starts at 11, 21, ... -->
-                                <td class="num">{{ view.start + i + 1 }}</td>
-                                <td class="user">
-                                    <div class="who">
-                                        <span class="avatar">{{ r.initials }}</span>
-                                        <span>
-                                            <strong>
-                                                {{ r.label }}
-                                                <span v-if="r.is_me" class="you">(you)</span>
-                                            </strong>
-                                            <small>{{ r.email }}</small>
-                                        </span>
-                                    </div>
-                                </td>
-                                <td class="col-role">
-                                    <span class="badge" :class="r.isAdmin ? 'role-admin' : 'role-staff'">{{ r.role }}</span>
-                                </td>
-                                <td class="col-status">
-                                    <span class="badge" :class="r.isActive ? 'badge-active' : 'badge-inactive'">
-                                        <i></i>{{ r.status }}
-                                    </span>
-                                </td>
-                                <td class="last">
-                                    <div class="actions">
-                                        <button
-                                            v-if="r.is_me"
-                                            type="button"
-                                            class="btn"
-                                            disabled
-                                            title="You can't deactivate your own account."
-                                        >
-                                            Make inactive
-                                        </button>
-                                        <button
-                                            v-else-if="r.isActive"
-                                            type="button"
-                                            class="btn"
-                                            :disabled="busyId !== null"
-                                            @click="setStatus(r, 'Inactive')"
-                                        >
-                                            Make Inactive
-                                        </button>
-                                        <button
-                                            v-else
-                                            type="button"
-                                            class="btn"
-                                            :disabled="busyId !== null"
-                                            @click="setStatus(r, 'Active')"
-                                        >
-                                            Make Active
-                                        </button>
+            <v-data-table
+                v-else
+                class="vtable"
+                :headers="headers"
+                :items="numbered"
+                item-value="id"
+                :page="view.current"
+                :items-per-page="filters.perPage"
+                :mobile="false"
+                density="comfortable"
+                hover
+                @update:page="page = $event"
+            >
+                <template #item.account="{ item: r }">
+                    <div class="who" :class="{ off: !r.isActive }">
+                        <span class="avatar">{{ r.initials }}</span>
+                        <span>
+                            <strong>
+                                {{ r.label }}
+                                <span v-if="r.is_me" class="you">(you)</span>
+                            </strong>
+                            <small>{{ r.email }}</small>
+                        </span>
+                    </div>
+                </template>
 
-                                        <button type="button" class="btn btn-light" @click="openReset(r)">
-                                            Reset password
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                <template #item.role="{ item: r }">
+                    <span class="badge" :class="r.isAdmin ? 'role-admin' : 'role-staff'">{{ r.role }}</span>
+                </template>
 
-                <div v-if="filtered.length === 0" class="no-results">No accounts match your search.</div>
+                <template #item.status="{ item: r }">
+                    <span class="badge" :class="r.isActive ? 'badge-active' : 'badge-inactive'">
+                        <i></i>{{ r.status }}
+                    </span>
+                </template>
 
-                <Pagination
-                    v-model:page="page"
-                    :per-page="filters.perPage"
-                    :count="filtered.length"
-                    :total="rows.length"
-                />
-            </template>
-        </section>
+                <template #item.actions="{ item: r }">
+                    <div class="actions">
+                        <!-- a disabled button gets no hover, so the tooltip sits on the wrapper -->
+                        <span v-if="r.is_me" title="You can't deactivate your own account.">
+                            <v-btn class="text-none" color="primary" variant="flat" rounded="lg" disabled>
+                                Make inactive
+                            </v-btn>
+                        </span>
+                        <v-btn
+                            v-else-if="r.isActive"
+                            class="text-none"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            :disabled="busyId !== null"
+                            @click="setStatus(r, 'Inactive')"
+                        >
+                            Make Inactive
+                        </v-btn>
+                        <v-btn
+                            v-else
+                            class="text-none"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            :disabled="busyId !== null"
+                            @click="setStatus(r, 'Active')"
+                        >
+                            Make Active
+                        </v-btn>
+
+                        <v-btn
+                            class="btn-light text-none"
+                            color="primary"
+                            variant="outlined"
+                            rounded="lg"
+                            @click="openReset(r)"
+                        >
+                            Reset password
+                        </v-btn>
+                    </div>
+                </template>
+
+                <template #no-data>
+                    <div class="no-results">No accounts match your search.</div>
+                </template>
+
+                <template #bottom>
+                    <div v-if="filtered.length > 0" class="pager">
+                        <span class="pager-info">{{ info }}</span>
+                        <v-pagination
+                            class="pager-nav"
+                            :model-value="view.current"
+                            :length="view.pages"
+                            :total-visible="5"
+                            density="comfortable"
+                            variant="outlined"
+                            rounded="lg"
+                            active-color="primary"
+                            active-variant="flat"
+                            @update:model-value="page = $event"
+                        />
+                    </div>
+                </template>
+            </v-data-table>
+        </v-card>
 
         <!-- Add account popup -->
         <v-dialog
@@ -357,7 +446,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
             @after-enter="onAddEntered"
             @after-leave="onAddClosed"
         >
-            <v-card class="popup-card">
+            <v-card class="popup-card" rounded="xl">
                 <form @submit.prevent="submitAdd" autocomplete="off" novalidate>
                     <div class="popup-head">
                         <span class="avatar">+</span>
@@ -424,7 +513,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
             @after-enter="onResetEntered"
             @after-leave="onResetClosed"
         >
-            <v-card v-if="resetUser" class="popup-card">
+            <v-card v-if="resetUser" class="popup-card" rounded="xl" width="500">
                 <form @submit.prevent="submitReset" autocomplete="off" novalidate>
                     <div class="popup-head">
                         <span class="avatar">{{ resetUser.initials }}</span>
@@ -472,30 +561,107 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 </template>
 
 <style scoped>
-table {
-    min-width: 920px;
+/* ----- Filter cards (v-card; the old button.tab look) ----- */
+.filter-card {
+    position: relative;
+    padding: 18px 22px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 6px 18px rgba(20, 39, 78, 0.08);
+    color: var(--ink);
+    text-align: left;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-.last {
+.filter-card:hover {
+    transform: translateY(-2px);
+}
+
+.filter-card[aria-pressed='true'] {
+    border-color: var(--tone);
+    box-shadow: 0 10px 26px rgba(20, 39, 78, 0.14), 0 0 0 1px var(--tone);
+}
+
+.filter-card:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.filter-card .bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 4px;
+    background: var(--tone);
+    opacity: 0.25;
+    transition: opacity 0.15s ease;
+}
+
+.filter-card[aria-pressed='true'] .bar {
+    opacity: 1;
+}
+
+.filter-card .count {
+    display: block;
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+}
+
+.filter-card[aria-pressed='true'] .count {
+    color: var(--tone);
+}
+
+.filter-card .name {
+    display: block;
+    margin-top: 4px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.filter-card .hint {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* ----- Search and rows per page ----- */
+.acc-search {
+    flex: 1 1 280px;
+    max-width: 420px;
+}
+
+.acc-per-page {
+    width: 104px;
+    flex: none;
+}
+
+/* ----- Table: Account takes the free width, Role and Status a quarter each ----- */
+.vtable :deep(table) {
+    min-width: 920px; /* the wrapper scrolls sideways on narrow screens */
+}
+
+.vtable :deep(th.last),
+.vtable :deep(td.last) {
     width: 260px;
     white-space: nowrap;
 }
 
-/* Account (name + email) is left-aligned and takes whatever width is left.
-   Role and Status each take a fifth of the table, to the right of it, with their
-   headers and badges centered. */
-th.col-account,
-td.user {
-    text-align: center;
+.vtable :deep(th.col-account),
+.vtable :deep(td.col-account) {
     width: 32%;
 }
 
-th.col-role,
-td.col-role,
-th.col-status,
-td.col-status {
+.vtable :deep(th.col-role),
+.vtable :deep(td.col-role),
+.vtable :deep(th.col-status),
+.vtable :deep(td.col-status) {
     width: 24%;
-    text-align: center;
 }
 
 .who {
@@ -527,12 +693,13 @@ td.col-status {
     font-weight: 700;
 }
 
-tr.off .avatar {
+/* inactive account: greyed avatar and name */
+.who.off .avatar {
     background: #c9d0e0;
     color: #fff;
 }
 
-tr.off .who strong {
+.who.off strong {
     color: var(--muted);
 }
 
@@ -575,6 +742,77 @@ tr.off .who strong {
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+.actions > span {
+    display: inline-flex;
+}
+
+/* "Reset password" reuses the global .admin .btn-light look; no extra hover layer */
+.actions :deep(.btn-light .v-btn__overlay),
+.actions :deep(.btn-light .v-btn__underlay) {
+    display: none;
+}
+
+/* ----- Pager (same look as Pagination.vue) ----- */
+.pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 14px 22px;
+    border-top: 1px solid var(--line);
+    background: #fbfcfe;
+}
+
+.pager-info {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.pager-nav {
+    flex: none;
+    width: auto;
+}
+
+/* With one page Vuetify disables the current button; the navy look comes from app.css,
+   this only stops the admin 0.45 disabled opacity from fading it. */
+.pager-nav :deep(.v-pagination__item--is-active .v-btn) {
+    opacity: 1;
+}
+
+@media (max-width: 760px) {
+    .filter-card {
+        padding: 12px;
+    }
+
+    .filter-card .count {
+        font-size: 24px;
+    }
+
+    .filter-card .name {
+        font-size: 13px;
+    }
+
+    .filter-card .hint {
+        display: none;
+    }
+
+    .acc-search {
+        max-width: none;
+    }
+
+    .pager {
+        padding: 12px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .filter-card,
+    .filter-card .bar {
+        transition: none;
+    }
 }
 
 /* ----- Popups (<v-dialog> + <v-card>) -----

@@ -1,7 +1,6 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
-import Pagination from '@/Components/Pagination.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
 
 // Props from Admin\VoucherLogController@index:
@@ -56,7 +55,54 @@ const rows = computed(() =>
 );
 
 const filtered = computed(() => rows.value.filter((r) => matchesTerms(r.text)));
+
+// pages / current page / first row index of the filtered list
 const view = computed(() => paginate(filtered.value));
+
+// The table gets the whole filtered list and cuts the page itself.
+// Row numbers run down the whole result list, so page 2 starts at 11, 21, ...
+const numbered = computed(() => filtered.value.map((r, i) => ({ ...r, n: i + 1 })));
+
+// If rows disappear (search) and the page no longer exists, step back
+watch(
+    () => view.value.current,
+    (v) => {
+        if (v !== page.value) page.value = v;
+    },
+    { immediate: true },
+);
+
+// The search field can send null when it is cleared; the composable expects a string
+const onSearch = (v) => (searchBox.value = v ?? '');
+
+// Sorting is off on every column: the order is exactly what the controller sent
+const col = (title, key, cls) => ({
+    title,
+    key,
+    sortable: false,
+    align: 'center',
+    headerProps: { class: cls },
+    cellProps: { class: cls },
+});
+
+const headers = [
+    col('#', 'n', 'num'),
+    col('Name', 'name', 'col-name'),
+    col('Role', 'role', 'col-role'),
+    col('Message', 'message', 'col-message'),
+    col('Type', 'type', 'col-type'),
+    col('Particulars', 'particulars', 'col-voucher'),
+    col('Date', 'date', 'col-date'),
+    col('Duration', 'duration', 'col-duration'),
+];
+
+const info = computed(() => {
+    const total = filtered.value.length;
+    const to = Math.min(view.value.start + filters.perPage, total);
+    let text = `Showing ${view.value.start + 1}–${to} of ${total}`;
+    if (total !== rows.value.length) text += ` (filtered from ${rows.value.length})`;
+    return text;
+});
 </script>
 
 <template>
@@ -68,12 +114,14 @@ const view = computed(() => paginate(filtered.value));
         back-label="Manage Accounts"
     >
         <div class="tabs wrap-2">
-            <div
+            <v-card
                 v-for="stage in pipeline"
                 :key="stage.key"
-                class="tab static"
+                class="pipe"
+                elevation="0"
                 :style="{ '--tone': TONES[stage.key] }"
             >
+                <span class="bar" aria-hidden="true"></span>
                 <span class="count">{{ stage.count }}</span>
                 <span class="name">{{ stage.label }}</span>
                 <span class="hint">{{ stage.hint }}</span>
@@ -81,35 +129,46 @@ const view = computed(() => paginate(filtered.value));
                     &#8369;{{ money(stage.total) }}
                     <small>total amount</small>
                 </div>
-            </div>
+            </v-card>
         </div>
 
-        <div v-if="logs.length" class="toolbar">
-            <label class="search">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" />
-                </svg>
-                <input
-                    type="search"
-                    class="search-input"
-                    v-model="searchBox"
-                    placeholder="Search name, message, type or voucher..."
-                    aria-label="Search logs"
-                    autocomplete="off"
-                />
-            </label>
+        <v-card v-if="logs.length" class="toolbar" elevation="0">
+            <v-text-field
+                :model-value="searchBox"
+                class="logs-search toolbar-field"
+                type="search"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="primary"
+                bg-color="surface"
+                hide-details
+                prepend-inner-icon="mdi-magnify"
+                placeholder="Search name, message, type or voucher..."
+                aria-label="Search logs"
+                autocomplete="off"
+                @update:model-value="onSearch"
+            />
 
-            <label class="per-page">
+            <div class="per-page">
                 <span>Show</span>
-                <select v-model.number="filters.perPage" class="per-page-select" aria-label="Rows per page">
-                    <option v-for="n in PER_PAGE_OPTIONS" :key="n" :value="n">{{ n }}</option>
-                </select>
+                <v-select
+                    v-model="filters.perPage"
+                    class="logs-per-page toolbar-field toolbar-field--sm"
+                    :items="PER_PAGE_OPTIONS"
+                    variant="outlined"
+                    density="compact"
+                    rounded="lg"
+                    color="primary"
+                    bg-color="surface"
+                    hide-details
+                    aria-label="Rows per page"
+                />
                 <span>per page</span>
-            </label>
-        </div>
+            </div>
+        </v-card>
 
-        <section class="panel">
+        <v-card class="panel" elevation="0">
             <div class="panel-head">
                 <i class="dot"></i>
                 <h2>All activity</h2>
@@ -118,55 +177,107 @@ const view = computed(() => paginate(filtered.value));
 
             <div v-if="logs.length === 0" class="empty">No records found!</div>
 
-            <template v-else>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th class="num">#</th>
-                                <th class="col-name">Name</th>
-                                <th class="col-role">Role</th>
-                                <th class="col-message">Message</th>
-                                <th class="col-type">Type</th>
-                                <th class="col-voucher">Particulars</th>
-                                <th class="col-date">Date</th>
-                                <th class="col-duration">Duration</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="(r, i) in view.items" :key="r.id">
-                                <td class="num">{{ view.start + i + 1 }}</td>
-                                <td class="col-name">{{ r.name }}</td>
-                                <td class="col-role"><span class="by-system">{{ r.role }}</span></td>
-                                <td class="col-message">{{ r.message }}</td>
-                                <td class="col-type"><span class="badge" :class="badgeClass(r.type)">{{ r.type }}</span></td>
-                                <td class="col-voucher">{{ r.particulars }}</td>
-                                <td class="col-date">
-                                    <div class="date-main">{{ r.date }}</div>
-                                </td>
-                                <td class="col-duration">
-                                    <span v-if="r.duration" class="duration">{{ r.duration }}</span>
-                                    <span v-else class="by-system">&mdash;</span>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+            <v-data-table
+                v-else
+                class="vtable"
+                :headers="headers"
+                :items="numbered"
+                item-value="id"
+                :page="view.current"
+                :items-per-page="filters.perPage"
+                :mobile="false"
+                density="comfortable"
+                hover
+                @update:page="page = $event"
+            >
+                <template #item.role="{ item }">
+                    <span class="by-system">{{ item.role }}</span>
+                </template>
 
-                <div v-if="filtered.length === 0" class="no-results">No logs match your search.</div>
+                <template #item.type="{ item }">
+                    <span class="badge" :class="badgeClass(item.type)">{{ item.type }}</span>
+                </template>
 
-                <Pagination
-                    v-model:page="page"
-                    :per-page="filters.perPage"
-                    :count="filtered.length"
-                    :total="rows.length"
-                />
-            </template>
-        </section>
+                <template #item.date="{ item }">
+                    <div class="date-main">{{ item.date }}</div>
+                </template>
+
+                <template #item.duration="{ item }">
+                    <span v-if="item.duration" class="duration">{{ item.duration }}</span>
+                    <span v-else class="by-system">&mdash;</span>
+                </template>
+
+                <template #no-data>
+                    <div class="no-results">No logs match your search.</div>
+                </template>
+
+                <template #bottom>
+                    <div v-if="filtered.length > 0" class="pager">
+                        <span class="pager-info">{{ info }}</span>
+                        <v-pagination
+                            class="pager-nav"
+                            :model-value="view.current"
+                            :length="view.pages"
+                            :total-visible="5"
+                            density="comfortable"
+                            variant="outlined"
+                            rounded="lg"
+                            active-color="primary"
+                            active-variant="flat"
+                            @update:model-value="page = $event"
+                        />
+                    </div>
+                </template>
+            </v-data-table>
+        </v-card>
     </AdminLayout>
 </template>
 
 <style scoped>
+/* ----- Summary cards (v-card; the old .tab.static look) ----- */
+.pipe {
+    position: relative;
+    padding: 18px 22px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 6px 18px rgba(20, 39, 78, 0.08);
+    color: var(--ink);
+    text-align: left;
+    overflow: hidden;
+}
+
+.pipe .bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 4px;
+    background: var(--tone);
+}
+
+.pipe .count {
+    display: block;
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    color: var(--tone);
+}
+
+.pipe .name {
+    display: block;
+    margin-top: 4px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.pipe .hint {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+}
+
 .money {
     margin-top: 10px;
     padding-top: 10px;
@@ -182,62 +293,79 @@ const view = computed(() => paginate(filtered.value));
     font-size: 12px;
 }
 
-/* ----- Table layout: fixed column widths, everything centered ----- */
-table {
-    table-layout: fixed;
-    min-width: 1150px;
+/* ----- Search and rows per page ----- */
+.logs-search {
+    flex: 1 1 280px;
+    max-width: 420px;
 }
 
-th,
-td {
-    text-align: center;
+.logs-per-page {
+    width: 104px;
+    flex: none;
+}
+
+/* ----- Table layout: fixed column widths, everything centered ----- */
+.vtable :deep(table) {
+    table-layout: fixed;
+    min-width: 1150px; /* the wrapper scrolls sideways on narrow screens */
 }
 
 /* first and last columns get the same 22px side padding as the panel header */
-th.num,
-td.num {
+.vtable :deep(th.num),
+.vtable :deep(td.num) {
     width: 70px;
+}
+
+.vtable :deep(.v-table__wrapper > table > thead > tr > th.num),
+.vtable :deep(.v-table__wrapper > table > tbody > tr > td.num) {
     padding-left: 22px;
 }
 
-th.col-duration,
-td.col-duration {
+.vtable :deep(th.col-duration),
+.vtable :deep(td.col-duration) {
     width: 140px;
+}
+
+.vtable :deep(.v-table__wrapper > table > thead > tr > th.col-duration),
+.vtable :deep(.v-table__wrapper > table > tbody > tr > td.col-duration) {
     padding-right: 22px;
 }
 
-th.col-name,
-td.col-name {
+.vtable :deep(th.col-name),
+.vtable :deep(td.col-name) {
     width: 16%;
+}
+
+.vtable :deep(td.col-name) {
     font-weight: 600;
 }
 
-th.col-role,
-td.col-role {
+.vtable :deep(th.col-role),
+.vtable :deep(td.col-role) {
     width: 100px;
 }
 
-th.col-message,
-td.col-message {
+.vtable :deep(th.col-message),
+.vtable :deep(td.col-message) {
     width: 22%;
 }
 
-th.col-type,
-td.col-type {
+.vtable :deep(th.col-type),
+.vtable :deep(td.col-type) {
     width: 160px;
 }
 
-/* Voucher has no width, so it takes the remaining space */
+/* Particulars has no width, so it takes the remaining space */
 
-th.col-date,
-td.col-date {
+.vtable :deep(th.col-date),
+.vtable :deep(td.col-date) {
     width: 190px;
 }
 
 /* long text wraps instead of stretching the table */
-td.col-name,
-td.col-message,
-td.col-voucher {
+.vtable :deep(td.col-name),
+.vtable :deep(td.col-message),
+.vtable :deep(td.col-voucher) {
     overflow-wrap: anywhere;
 }
 
@@ -250,11 +378,6 @@ td.col-voucher {
 .date-main {
     font-weight: 600;
     white-space: nowrap;
-}
-
-.date-sub {
-    color: var(--muted);
-    font-size: 12px;
 }
 
 .duration {
@@ -293,5 +416,53 @@ td.col-voucher {
 .badge-default {
     background: #eceff5;
     color: #55607d;
+}
+
+/* ----- Pager (same look as Pagination.vue) ----- */
+.pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 14px 22px;
+    border-top: 1px solid var(--line);
+    background: #fbfcfe;
+}
+
+.pager-info {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.pager-nav {
+    flex: none;
+    width: auto;
+}
+
+@media (max-width: 760px) {
+    .pipe {
+        padding: 12px;
+    }
+
+    .pipe .count {
+        font-size: 24px;
+    }
+
+    .pipe .name {
+        font-size: 13px;
+    }
+
+    .pipe .hint {
+        display: none;
+    }
+
+    .logs-search {
+        max-width: none;
+    }
+
+    .pager {
+        padding: 12px;
+    }
 }
 </style>

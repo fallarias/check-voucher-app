@@ -22,6 +22,7 @@
     },
     "dependencies": {
         "@mdi/font": "^7.4.47",
+        "sweetalert2": "^11.26.25",
         "vuetify": "^3.13.7"
     }
 }
