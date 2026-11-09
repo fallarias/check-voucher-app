@@ -90,7 +90,7 @@ const info = computed(() => {
                     color="primary"
                     variant="flat"
                     rounded="lg"
-                    size="small"
+                    size="medium"
                     @click="emit('add-check')"
                 >
                     Add Check Number

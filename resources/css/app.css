@@ -196,7 +196,11 @@
     padding-right: 6px;
 }
 
-/* ----- Pager (the old .pg-btn): 36px wide, 1px border, 8px radius, navy when active ----- */
+/* ----- Pager: "<  current page  >" -----
+ * Only the current page number sits between the two arrows. Every other page
+ * number (and the "..." gaps) is hidden; Prev / Next keep working and Vuetify
+ * still disables them on the first / last page.
+ * Look: white 8px-radius buttons, navy box with a white number for the current page. */
 .v-pagination__list {
     gap: 6px;
 }
@@ -205,6 +209,14 @@
 .v-pagination__prev,
 .v-pagination__next {
     margin: 0;
+}
+
+/* hide every page number that is not the current one, and the "..." gaps */
+.v-pagination__list > li.v-pagination__item:not(.v-pagination__item--is-active),
+.v-pagination__list > li:has(> .v-pagination__ellipsis),
+.v-pagination__list > li:has(> .v-pagination__first),
+.v-pagination__list > li:has(> .v-pagination__last) {
+    display: none;
 }
 
 .v-pagination .v-btn {
@@ -232,22 +244,27 @@
     color: rgb(var(--v-theme-primary));
 }
 
-.v-pagination .v-pagination__item--is-active .v-btn {
-    border-color: rgb(var(--v-theme-primary));
-    background: rgb(var(--v-theme-primary));
-    color: #fff;
+/* Current page: navy (#14274e) box, white number.
+ * !important is needed because Vuetify's color utilities (text-primary) are
+ * !important and were painting the number in the same navy as the box. */
+.v-pagination .v-pagination__item--is-active .v-btn,
+.v-pagination .v-pagination__item--is-active .v-btn:hover,
+.v-pagination .v-pagination__item--is-active .v-btn.v-btn--disabled {
+    border-color: #14274e !important;
+    background: #14274e !important;
+    color: #fff !important;
+    opacity: 1 !important;
 }
 
+.v-pagination .v-pagination__item--is-active .v-btn .v-btn__content {
+    color: #fff !important;
+    opacity: 1 !important;
+    -webkit-text-fill-color: #fff;
+}
+
+/* Prev / Next on the first / last page */
 .v-pagination .v-btn--disabled {
     opacity: 0.45;
-}
-
-/* With only one page, Vuetify disables the page button and greys it out.
-   Keep the current page looking active (navy, white number). */
-.v-pagination__item--is-active .v-btn.v-btn--disabled {
-    opacity: 1 !important;
-    background: rgb(var(--v-theme-primary)) !important;
-    color: #fff !important;
 }
 
 /* SweetAlert popup: bright, rounded like the cards */
