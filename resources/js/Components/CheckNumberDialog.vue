@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 
 // rows (from PageController@checkables):
@@ -15,23 +15,17 @@ const isOpen = ref(false); // true from open() until the dialog has finished clo
 const loading = ref(false);
 
 const selected = ref(''); // key of the chosen Document Type / Fund Name
-const dvInput = ref('');
-const focusId = ref(null); // voucher found by the DV search (null = no search active)
-const message = ref(''); // shown under the search bar
+const dvInput = ref(''); // what is typed in the DV No. box
+const dvQuery = ref(''); // the typed text after the 300 ms delay (this is what filters the list)
 const notice = ref(''); // shown above the list
 
 // checks: { [voucher id]: "7569" }  (kept while you edit, also after an error)
 const form = useForm({ checks: {} });
 
-const NEIGHBORS = 15;
+const SEARCH_DELAY_MS = 300;
 const collator = new Intl.Collator(undefined, { numeric: true });
 const keyOf = (s) => String(s ?? '').trim().toLowerCase();
-
-// "200-2026-10-0066" -> { prefix: "200-2026-10-", num: 66 }
-function parseDv(dv) {
-    const m = String(dv ?? '').trim().match(/^(.*?)(\d+)(\D*)$/);
-    return m ? { prefix: m[1], num: Number(m[2]) } : null;
-}
+const hasTyped = (id) => String(form.checks[id] ?? '').trim() !== '';
 
 /* ----- One list: every document type and every fund name (same name = one option) ----- */
 const groups = computed(() => {
@@ -57,31 +51,37 @@ const allRows = computed(() =>
     (current.value?.rows ?? []).slice().sort((a, b) => collator.compare(a.dv_number, b.dv_number)),
 );
 
-/* ----- What the list shows: everything, or the window around the searched DV No. ----- */
+/* ----- What the list shows -----
+   1. Pinned: every row with something typed in its Check No., always at the top.
+   2. Then the other rows whose DV No. contains the search text (all of them if the box is empty).
+   A row is in exactly one of the two groups, so it can never appear twice. */
 const view = computed(() => {
     const all = allRows.value;
-    if (focusId.value === null) return all;
+    const q = keyOf(dvQuery.value);
 
-    const target = all.find((r) => r.id === focusId.value);
-    if (!target) return all;
+    const pinned = all.filter((r) => hasTyped(r.id));
+    const rest = all.filter(
+        (r) => !hasTyped(r.id) && (q === '' || keyOf(r.dv_number).includes(q)),
+    );
 
-    const p = parseDv(target.dv_number);
-    if (!p) return [target];
-
-    // same prefix only, in number order; rows that already have a check number are not in the list
-    const same = all
-        .filter((r) => parseDv(r.dv_number)?.prefix === p.prefix)
-        .sort(
-            (a, b) =>
-                parseDv(a.dv_number).num - parseDv(b.dv_number).num ||
-                collator.compare(a.dv_number, b.dv_number),
-        );
-
-    const i = same.findIndex((r) => r.id === target.id);
-    return same.slice(Math.max(0, i - NEIGHBORS), i + NEIGHBORS + 1);
+    return [...pinned, ...rest];
 });
 
-function scrollToRow(selector, focusInput = false) {
+// Nothing in the whole selection contains the search text
+const message = computed(() => {
+    const q = dvQuery.value.trim();
+    if (q === '' || !current.value) return '';
+
+    const found = allRows.value.some((r) => keyOf(r.dv_number).includes(keyOf(q)));
+    return found
+        ? ''
+        : `No DV No. containing "${q}" was found in this selection, or it already has a check number.`;
+});
+
+// The row whose DV No. is exactly what was searched keeps the yellow highlight
+const isMatch = (r) => keyOf(dvQuery.value) !== '' && keyOf(r.dv_number) === keyOf(dvQuery.value);
+
+function scrollToRow(selector) {
     const box = scroller.value;
     const row = box?.querySelector(selector);
     if (!row) return;
@@ -90,37 +90,34 @@ function scrollToRow(selector, focusInput = false) {
     const head = box.querySelector('thead');
     box.scrollTop +=
         row.getBoundingClientRect().top - box.getBoundingClientRect().top - (head?.offsetHeight ?? 0);
-
-    if (focusInput) row.querySelector('input')?.focus({ preventScroll: true });
 }
 
-async function search() {
-    message.value = '';
-    if (!current.value) return;
+/* ----- Automatic search: the list follows the box 300 ms after the last key press ----- */
+let searchTimer;
 
-    const dv = dvInput.value.trim();
-    if (dv === '') {
-        clearSearch();
-        return;
-    }
+watch(dvInput, (v) => {
+    clearTimeout(searchTimer);
+    // type="search" can send null when its clear button is used
+    searchTimer = setTimeout(() => (dvQuery.value = String(v ?? '').trim()), SEARCH_DELAY_MS);
+});
 
-    const target = allRows.value.find((r) => String(r.dv_number).trim() === dv);
-    if (!target) {
-        focusId.value = null;
-        message.value = `DV No. ${dv} was not found in this selection, or it already has a check number.`;
-        return;
-    }
-
-    focusId.value = target.id;
+// a new search starts from the top of the list
+watch(dvQuery, async () => {
     await nextTick();
-    scrollToRow('tr.focus', true);
+    if (scroller.value) scroller.value.scrollTop = 0;
+});
+
+// Enter applies the text right away (and never submits the form)
+function applyNow() {
+    clearTimeout(searchTimer);
+    dvQuery.value = String(dvInput.value ?? '').trim();
 }
 
+// "Show all": empty box, every row (pinned rows stay on top)
 function clearSearch() {
-    focusId.value = null;
+    clearTimeout(searchTimer);
     dvInput.value = '';
-    message.value = '';
-    if (scroller.value) scroller.value.scrollTop = 0;
+    dvQuery.value = '';
 }
 
 watch(selected, () => {
@@ -129,16 +126,36 @@ watch(selected, () => {
 });
 
 /* ----- Typing check numbers ----- */
+// A row jumps to / away from the pinned group when its input becomes filled / empty.
+// Moving the row can drop the focus, so put it back (and the cursor) once the list is redrawn.
+async function keepFocus(input, pos) {
+    await nextTick();
+    if (!input.isConnected || document.activeElement === input) return;
+
+    input.focus(); // also scrolls the row into view at its new place
+    try {
+        const p = Math.min(pos, input.value.length);
+        input.setSelectionRange(p, p);
+    } catch {
+        /* not supported: the cursor stays where the browser puts it */
+    }
+}
+
 function onCheckInput(id, e) {
-    const digits = e.target.value.replace(/\D/g, '').slice(0, 20);
-    e.target.value = digits; // digits only
+    const input = e.target;
+    const digits = input.value.replace(/\D/g, '').slice(0, 20);
+    const pos = Math.min(input.selectionStart ?? digits.length, digits.length);
+
+    if (input.value !== digits) input.value = digits; // digits only
     form.checks[id] = digits;
     form.clearErrors(`checks.${id}`);
     notice.value = '';
+
+    keepFocus(input, pos);
 }
 
 const typedCount = computed(
-    () => allRows.value.filter((r) => String(form.checks[r.id] ?? '').trim() !== '').length,
+    () => allRows.value.filter((r) => hasTyped(r.id)).length,
 );
 
 const rowErrorCount = computed(
@@ -215,10 +232,13 @@ function onEntered() {
 
 // runs after the dialog has finished closing (Cancel or after a successful save)
 function onClosed() {
+    clearSearch();
     isOpen.value = false;
     form.reset();
     form.clearErrors();
 }
+
+onBeforeUnmount(() => clearTimeout(searchTimer));
 
 // the page pauses its auto-refresh while this is true
 defineExpose({ open, isOpen });
@@ -263,13 +283,10 @@ defineExpose({ open, isOpen });
                             v-model="dvInput"
                             placeholder="ex. 200-2026-10-0066"
                             :disabled="!current"
-                            @keydown.enter.prevent="search"
+                            @keydown.enter.prevent="applyNow"
                         />
-                        <button type="button" class="btn btn-light" :disabled="!current" @click="search">
-                            Search
-                        </button>
                         <button
-                            v-if="focusId !== null"
+                            v-if="dvInput !== ''"
                             type="button"
                             class="btn btn-light"
                             @click="clearSearch"
@@ -302,7 +319,7 @@ defineExpose({ open, isOpen });
                                 <tr
                                     v-for="r in view"
                                     :key="r.id"
-                                    :class="{ focus: r.id === focusId, bad: form.errors['checks.' + r.id] }"
+                                    :class="{ focus: isMatch(r), bad: form.errors['checks.' + r.id] }"
                                 >
                                     <td class="c-dv">{{ r.dv_number }}</td>
                                     <td class="c-part">{{ r.particulars }}</td>
@@ -321,10 +338,6 @@ defineExpose({ open, isOpen });
                                             {{ form.errors['checks.' + r.id] }}
                                         </small>
                                     </td>
-                                </tr>
-                                <!-- room below the last row, so a searched row can reach the top of the box -->
-                                <tr v-if="focusId !== null" class="spacer" aria-hidden="true">
-                                    <td colspan="3"></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -546,13 +559,6 @@ td input[aria-invalid='true'] {
     color: var(--danger);
     font-size: 12px;
     font-weight: 500;
-}
-
-tr.spacer td {
-    height: calc(var(--box) - 48px);
-    padding: 0;
-    border: 0;
-    background: transparent;
 }
 
 /* ----- Footer ----- */
