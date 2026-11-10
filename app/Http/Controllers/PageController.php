@@ -57,7 +57,8 @@ class PageController extends Controller
                 'particulars'   => $v->particulars,
                 'document_type' => $v->document?->name,
                 'office_name'   => $v->office?->name,
-                'amount'        => (float) $v->amount,
+                // new_amount if it has a value, otherwise the original amount
+                'amount'        => (float) ($v->new_amount ?? $v->amount),
                 'payee_name'    => $v->payee_name,     // was $this->nameCase(...)
                 'payee_email'   => $v->payee_email,
                 'date_check'    => Carbon::parse($v->date_check)->format('m/d/Y'),
@@ -72,6 +73,9 @@ class PageController extends Controller
             // Only built when the page asks for it (router.reload({ only: ['checkables'] })),
             // so the 3-second auto-refresh never pays for it.
             'checkables' => Inertia::optional(fn () => $this->checkables()),
+
+            // Same idea for the "Amount" dialog
+            'amountables' => Inertia::optional(fn () => $this->amountables()),
         ]);
     }
 
@@ -97,6 +101,34 @@ class PageController extends Controller
                 'fund'        => strtolower(trim((string) $v->fund?->name)) === 'no fund name'
                     ? null
                     : $v->fund?->name,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Vouchers whose amount can be changed: Processing or To Be Advise.
+     * `amount` is what the tables show now (new_amount if set, else the original);
+     * `original` is the untouched amount column.
+     */
+    private function amountables(): array
+    {
+        return Vouchers::with(['document:id,name', 'fund:id,name'])
+            ->whereIn('status', ['received', 'to be advise'])
+            ->orderBy('dv_number')
+            ->get()
+            ->map(fn (Vouchers $v) => [
+                'id'          => $v->id,
+                'dv_number'   => $v->dv_number,
+                'particulars' => $v->particulars,
+                'document'    => $v->document?->name,
+                // the placeholder fund is not an option in the dialog
+                'fund'        => strtolower(trim((string) $v->fund?->name)) === 'no fund name'
+                    ? null
+                    : $v->fund?->name,
+                'amount'      => (float) ($v->new_amount ?? $v->amount),
+                'original'    => (float) $v->amount,
+                'changed'     => $v->new_amount !== null,
             ])
             ->values()
             ->all();

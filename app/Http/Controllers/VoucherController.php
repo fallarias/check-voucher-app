@@ -244,6 +244,84 @@ class VoucherController extends Controller
         return redirect()->route('display.employee_homepage');
     }
 
+    /** Vouchers in these statuses can get a new amount (Processing + To Be Advise). */
+    private const AMOUNT_STATUSES = ['received', 'to be advise'];
+
+    /**
+     * Saves new amounts typed in the "Amount" dialog (pencil button).
+     * Payload: amounts = { "<voucher id>": "<new amount>", ... }
+     *
+     * Only the `new_amount` column is written; `amount` (the original) is never touched.
+     * All or nothing: if any row has a problem, nothing is saved and the errors
+     * come back keyed "amounts.<voucher id>" so the dialog can mark that row.
+     */
+    public function saveNewAmounts(Request $request)
+    {
+        // Strip thousands separators before validating ("14,500.00" -> "14500.00")
+        $raw = $request->input('amounts', []);
+        $request->merge([
+            'amounts' => collect(is_array($raw) ? $raw : [])
+                ->map(fn ($v) => str_replace(',', '', trim((string) $v)))
+                ->all(),
+        ]);
+
+        $data = $request->validate([
+            'amounts'   => ['required', 'array', 'min:1', 'max:500'],
+            // decimal(14,2): up to 12 digits before the dot, up to 2 after
+            'amounts.*' => ['bail', 'required', 'numeric', 'min:0', 'regex:/^\d{1,12}(\.\d{1,2})?$/'],
+        ], [
+            'amounts.required'   => 'Type at least one amount.',
+            'amounts.min'        => 'Type at least one amount.',
+            'amounts.max'        => 'You can save up to 500 amounts at a time.',
+            'amounts.*.required' => 'Please input a valid amount!',
+            'amounts.*.numeric'  => 'Please input a valid amount!',
+            'amounts.*.min'      => 'The amount cannot be below 0.',
+            'amounts.*.regex'    => 'Up to 12 digits and 2 decimals.',
+        ]);
+
+        $amounts = $data['amounts']; // voucher id => new amount (string)
+        $userId  = $request->user()->id;
+
+        DB::transaction(function () use ($amounts, $userId) {
+            // Lock the rows so nobody else can move or edit them while we check
+            $vouchers = Vouchers::whereIn('id', array_keys($amounts))
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $errors = [];
+
+            foreach ($amounts as $id => $value) {
+                $voucher = $vouchers->get($id);
+
+                // Only Processing / To Be Advise vouchers
+                if (! $voucher || ! in_array($voucher->status, self::AMOUNT_STATUSES, true)) {
+                    $errors["amounts.{$id}"] = 'This voucher is no longer available. Please reopen the dialog.';
+                }
+            }
+
+            if ($errors) {
+                throw ValidationException::withMessages($errors); // nothing has been written yet
+            }
+
+            foreach ($amounts as $id => $value) {
+                $voucher = $vouchers->get($id);
+
+                // What the tables showed before this save: new_amount if set, else the original
+                $before = (float) ($voucher->new_amount ?? $voucher->amount);
+                $after  = (float) $value;
+
+                $voucher->update(['new_amount' => number_format($after, 2, '.', '')]);
+
+                if (round($before, 2) !== round($after, 2)) {
+                    AuditLogs::amountChanged($id, $userId, $before, $after);
+                }
+            }
+        });
+
+        return redirect()->route('display.employee_homepage');
+    }
+
     /**
      * Port your logs_template.php / security_log.php functions here.
      *   to "received"     -> logVoucherProcessing(voucher, user)

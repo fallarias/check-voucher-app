@@ -48,6 +48,13 @@ class AuditLogs extends Model
         return self::add("Check number {$checkNumber} added to the voucher.", 'Check Number', $voucherId, $userId);
     }
 
+    public static function amountChanged(int $voucherId, int $userId, float $from, float $to): self
+    {
+        $fmt = fn (float $n) => '₱' . number_format($n, 2);
+
+        return self::add("Amount changed from {$fmt($from)} to {$fmt($to)}.", 'Amount', $voucherId, $userId);
+    }
+
     private static function add(string $message, string $type, int $voucherId, ?int $userId = null): self
     {
         return self::create([

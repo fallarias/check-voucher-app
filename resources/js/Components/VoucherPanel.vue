@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'add-check']);
+const emit = defineEmits(['update:page', 'act', 'add-check', 'add-amount']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -24,7 +24,7 @@ const ACTIONS = {
 };
 const action = computed(() => ACTIONS[props.tabKey] ?? null);
 
-// "Add Check Number" only on Processing and To Be Advise
+// "Add Check Number" and "Amount" only on Processing and To Be Advise
 const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
 
 const money = (n) =>
@@ -84,6 +84,18 @@ const info = computed(() => {
             <i class="dot"></i>
             <h2>{{ label }} vouchers</h2>
             <div class="head-right">
+                <v-btn
+                    v-if="canAddCheck"
+                    class="text-none"
+                    color="primary"
+                    variant="flat"
+                    rounded="lg"
+                    size="medium"
+                    prepend-icon="mdi-pencil"
+                    @click="emit('add-amount')"
+                >
+                    Amount
+                </v-btn>
                 <v-btn
                     v-if="canAddCheck"
                     class="text-none"
