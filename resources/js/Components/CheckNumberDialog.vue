@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 
 // rows (from PageController@checkables):
@@ -9,7 +9,8 @@ const props = defineProps({
 });
 
 const show = ref(false); // v-model of the <v-dialog>
-const scroller = ref(null);
+const scroller = ref(null); // main list scroll box
+const cardScroller = ref(null); // "Entered values" scroll box
 const groupSelect = ref(null);
 const isOpen = ref(false); // true from open() until the dialog has finished closing
 const loading = ref(false);
@@ -19,13 +20,23 @@ const dvInput = ref(''); // what is typed in the DV No. box
 const dvQuery = ref(''); // the typed text after the 300 ms delay (this is what filters the list)
 const notice = ref(''); // shown above the list
 
+// ids of the rows that live in the "Entered values" card, in the order they were moved there.
+// A row is either in the main list or in this card, never in both.
+const entered = ref([]);
+const flashId = ref(null); // the card entry that is growing / glowing right now
+
 // checks: { [voucher id]: "7569" }  (kept while you edit, also after an error)
 const form = useForm({ checks: {} });
 
 const SEARCH_DELAY_MS = 300;
+const FLASH_MS = 2000;
 const collator = new Intl.Collator(undefined, { numeric: true });
 const keyOf = (s) => String(s ?? '').trim().toLowerCase();
 const hasTyped = (id) => String(form.checks[id] ?? '').trim() !== '';
+
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// same breakpoint as the CSS: the card sits below the popup
+const isNarrow = () => window.matchMedia('(max-width: 1050px)').matches;
 
 /* ----- DV No. helpers -----
    A DV number can have any number of parts, so nothing here depends on how many there are.
@@ -63,15 +74,21 @@ const allRows = computed(() =>
     (current.value?.rows ?? []).slice().sort((a, b) => collator.compare(a.dv_number, b.dv_number)),
 );
 
-/* ----- What the list shows (rows never move because of typed values) -----
+/* ----- Rows in the side card ----- */
+const rowById = computed(() => new Map(allRows.value.map((r) => [r.id, r])));
+const enteredSet = computed(() => new Set(entered.value));
+const enteredRows = computed(() => entered.value.map((id) => rowById.value.get(id)).filter(Boolean));
+
+/* ----- What the main list shows -----
    1. Nothing typed: every row.
    2. Rows whose prefix is the same as the prefix of the typed DV No.
    3. If no row has that prefix (half-typed, no dash, unknown prefix):
       the rows whose DV No. contains the typed text.
-   Always in normal order. */
+   Always in normal order. `matches` is that result; `view` is the same list
+   without the rows that already sit in the Entered values card. */
 const typedDv = computed(() => norm(dvQuery.value));
 
-const view = computed(() => {
+const matches = computed(() => {
     const all = allRows.value;
     const q = typedDv.value;
     if (q === '') return all;
@@ -85,9 +102,25 @@ const view = computed(() => {
     return all.filter((r) => norm(r.dv_number).includes(q));
 });
 
-// The row that equals the typed DV No. exactly gets the yellow highlight
+const view = computed(() => matches.value.filter((r) => !enteredSet.value.has(r.id)));
+
+// The row that equals the typed DV No. exactly gets the yellow highlight (main list only)
 const isMatch = (r) => typedDv.value !== '' && norm(r.dv_number) === typedDv.value;
 const focusId = computed(() => view.value.find(isMatch)?.id ?? null);
+
+// The Entered values entry that equals the typed DV No. exactly
+const matchedEntryId = computed(() => {
+    const q = typedDv.value;
+    if (q === '') return null;
+    return enteredRows.value.find((r) => norm(r.dv_number) === q)?.id ?? null;
+});
+
+// Everything the search matches is already in the card
+const coveredText = computed(() =>
+    matches.value.length === 1
+        ? 'This voucher is already in Entered values.'
+        : 'All matching vouchers are already in Entered values.',
+);
 
 // Scroll the highlighted row to the middle of the list, so rows show above and below it
 function centerRow() {
@@ -104,13 +137,12 @@ function centerRow() {
     box.scrollTop += rowRect.top - boxRect.top - head - (visible - rowRect.height) / 2;
 }
 
-function scrollToRow(selector) {
-    const box = scroller.value;
+function scrollToRow(box, selector) {
     const row = box?.querySelector(selector);
-    if (!row) return;
+    if (!box || !row) return;
 
     // sticky header covers the top of the box, so leave room for it
-    const head = box.querySelector('thead');
+    const head = box.querySelector('thead, .entries-head');
     box.scrollTop +=
         row.getBoundingClientRect().top - box.getBoundingClientRect().top - (head?.offsetHeight ?? 0);
 }
@@ -118,6 +150,7 @@ function scrollToRow(selector) {
 /* ----- Automatic search: the list follows the box 300 ms after the last key press ----- */
 let searchTimer;
 let lastFocusId = null; // the highlighted row we already scrolled to
+let usedSearch = ''; // the last search text that was applied; it can play the flash only once
 
 watch(dvInput, (v) => {
     clearTimeout(searchTimer);
@@ -128,7 +161,17 @@ watch(dvInput, (v) => {
 // A new highlighted row is scrolled into view once. The same row stays where it is.
 // With no highlighted row the list starts from the top again.
 watch(dvQuery, async () => {
+    // A search whose text really changed and that matches an Entered values entry plays the
+    // flash. The same text again, or the text that was already in the box when a row moved
+    // into the card, never does.
+    const q = typedDv.value;
+    const entryId = matchedEntryId.value;
+    const fresh = q !== usedSearch;
+    usedSearch = q;
+
     await nextTick();
+
+    if (fresh && entryId !== null) flashEntry(entryId);
 
     const box = scroller.value;
     if (!box) {
@@ -146,7 +189,7 @@ watch(dvQuery, async () => {
     lastFocusId = id;
 });
 
-// Enter applies the text right away (and never submits the form)
+// Enter in the DV box applies the text right away (and never submits the form)
 function applyNow() {
     clearTimeout(searchTimer);
     dvQuery.value = String(dvInput.value ?? '').trim();
@@ -158,14 +201,202 @@ function clearSearch() {
     dvInput.value = '';
     dvQuery.value = '';
     lastFocusId = null;
+    usedSearch = '';
 }
 
 watch(selected, () => {
     clearSearch();
+    resetEntered();
     notice.value = '';
 });
 
-/* ----- Typing check numbers ----- */
+/* ----- Gold flash on the card entry that a search matched -----
+   Started only by the dvQuery watcher above: you searched a DV No. that is already in the
+   card, and the search text changed since the last search. A row moving into the card never
+   plays it. */
+let flashTimer;
+
+function flashEntry(id) {
+    if (flashId.value === id) return; // already animating
+
+    scrollCardTo(id);
+
+    flashId.value = id;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashId.value = null), FLASH_MS);
+}
+
+// Bring one card entry to the middle of the card (works with reduced motion too: no animation)
+function scrollCardTo(id) {
+    const box = cardScroller.value;
+    const el = box?.querySelector(`[data-entry="${id}"]`);
+    if (!box || !el) return;
+
+    const behavior = reduceMotion() ? 'auto' : 'smooth';
+
+    if (isNarrow()) {
+        // the card is below the popup: this also scrolls the popup so the entry is on screen
+        el.scrollIntoView({ block: 'nearest', behavior });
+        return;
+    }
+
+    const head = box.querySelector('.entries-head')?.offsetHeight ?? 0;
+    const boxRect = box.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const top =
+        box.scrollTop + (elRect.top - boxRect.top) - head - (box.clientHeight - head - elRect.height) / 2;
+    box.scrollTo({ top: Math.max(0, top), behavior });
+}
+
+// Only scroll when the entry is not fully visible (used for a row that was just moved in)
+function revealInCard(id) {
+    const box = cardScroller.value;
+    const el = box?.querySelector(`[data-entry="${id}"]`);
+    if (!box || !el) return;
+
+    const head = box.querySelector('.entries-head')?.offsetHeight ?? 0;
+    const boxRect = box.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+
+    if (elRect.bottom > boxRect.bottom) box.scrollTop += elRect.bottom - boxRect.bottom + 8;
+    else if (elRect.top < boxRect.top + head) box.scrollTop -= boxRect.top + head - elRect.top + 8;
+}
+
+/* ----- Keep the focused input under the mouse -----
+   When a row leaves a list the rows below it move up. This runs the change, then scrolls the
+   list the focused input is in by the same distance, so that input stays where it was. */
+async function keepStable(change) {
+    const el = document.activeElement;
+    const box = el?.closest?.('.scroller, .entries') ?? null;
+    const before = box ? el.getBoundingClientRect().top : 0;
+
+    change();
+    await nextTick();
+
+    if (box && el.isConnected) {
+        box.scrollTop += el.getBoundingClientRect().top - before;
+    }
+}
+
+/* ----- Moving rows between the main list and the card -----
+   A row moves to the card when you LEAVE its input (click away, Tab or Enter), never while
+   you type. A card entry whose input is empty leaves the card when you click away.
+   If the mouse button is still down while the focus changes (you are clicking into another
+   input), the move waits until the button is released, so the click lands on the row you
+   aimed at. */
+const pendingIn = new Map(); // voucher id -> the input that was left (main list)
+const pendingOut = new Map(); // voucher id -> the input that was left (card, empty)
+let pointerDown = false;
+let failSafe;
+
+function schedule() {
+    if (pointerDown) {
+        // the pointer-up handler runs this; the timer only covers a lost pointer-up
+        clearTimeout(failSafe);
+        failSafe = setTimeout(settle, 2000);
+        return;
+    }
+    setTimeout(settle, 0); // after the focus has landed on the next element
+}
+
+async function settle() {
+    const active = document.activeElement;
+
+    // an input that still has focus (the whole window lost focus) is not "left"
+    const moveIn = [...pendingIn]
+        .filter(([id, el]) => el !== active && hasTyped(id) && !enteredSet.value.has(id))
+        .map(([id]) => id);
+    const moveOut = [...pendingOut]
+        .filter(([id, el]) => el !== active && !hasTyped(id) && enteredSet.value.has(id))
+        .map(([id]) => id);
+
+    pendingIn.clear();
+    pendingOut.clear();
+
+    if (!moveIn.length && !moveOut.length) return;
+
+    await keepStable(() => {
+        const next = entered.value.filter((id) => !moveOut.includes(id));
+        for (const id of moveIn) if (!next.includes(id)) next.push(id);
+        entered.value = next;
+    });
+
+    // show the newest entry (no animation: the gold flash is only for searches)
+    const newest = moveIn[moveIn.length - 1];
+    if (newest !== undefined) {
+        await nextTick();
+        revealInCard(newest);
+    }
+}
+
+function onPointerDown() {
+    pointerDown = true;
+}
+
+function onPointerUp() {
+    pointerDown = false;
+    // after the click handlers of this release have run
+    setTimeout(settle, 0);
+}
+
+onMounted(() => {
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+});
+
+function onMainBlur(id, e) {
+    if (!hasTyped(id)) return;
+    pendingIn.set(id, e.target);
+    schedule();
+}
+
+function onCardBlur(id, e) {
+    if (hasTyped(id)) return;
+    pendingOut.set(id, e.target);
+    schedule();
+}
+
+// Enter in a main list input: go to the next row's input (that move sends this row to the card)
+function onEnterMain(e) {
+    let next = e.target.closest('tr')?.nextElementSibling;
+    while (next) {
+        const input = next.querySelector('input');
+        if (input) {
+            input.focus();
+            return;
+        }
+        next = next.nextElementSibling;
+    }
+    e.target.blur();
+}
+
+// Enter in a card input: just leave it
+const onEnterCard = (e) => e.target.blur();
+
+// The "x": clear the value and take the entry out of the card (the row returns to the main list)
+function clearEntry(id) {
+    pendingIn.delete(id);
+    pendingOut.delete(id);
+
+    keepStable(() => {
+        form.checks[id] = '';
+        form.clearErrors(`checks.${id}`);
+        entered.value = entered.value.filter((x) => x !== id);
+        if (flashId.value === id) flashId.value = null;
+        notice.value = '';
+    });
+}
+
+function resetEntered() {
+    pendingIn.clear();
+    pendingOut.clear();
+    entered.value = [];
+    flashId.value = null;
+    clearTimeout(flashTimer);
+}
+
+/* ----- Typing check numbers (main list and card use the same rules) ----- */
 // Rows never move while typing, so the input keeps its focus. Digits only: when something
 // else was typed it is removed, and the cursor is put back where it was.
 function onCheckInput(id, e) {
@@ -192,9 +423,10 @@ function onCheckInput(id, e) {
 }
 
 // Every row with a typed value, also the ones the search is hiding
-const typedCount = computed(
-    () => allRows.value.filter((r) => hasTyped(r.id)).length,
-);
+const typedCount = computed(() => allRows.value.filter((r) => hasTyped(r.id)).length);
+
+// The Document Type / Fund Name field stays locked while any value is typed
+const locked = computed(() => typedCount.value > 0);
 
 const rowErrorCount = computed(
     () => Object.keys(form.errors).filter((k) => k.startsWith('checks.')).length,
@@ -209,7 +441,7 @@ const banner = computed(() => {
     return '';
 });
 
-/* ----- Save: only typed rows of the selected option ----- */
+/* ----- Save: every typed row of the selected option, in one request ----- */
 function submit() {
     const checks = {};
     for (const r of allRows.value) {
@@ -233,7 +465,8 @@ function submit() {
         onError: async () => {
             clearSearch();
             await nextTick();
-            scrollToRow('tr.bad');
+            scrollToRow(scroller.value, 'tr.bad');
+            scrollToRow(cardScroller.value, '.entry.bad');
         },
     });
 }
@@ -242,6 +475,7 @@ function submit() {
 function open() {
     selected.value = '';
     clearSearch();
+    resetEntered();
     notice.value = '';
     form.reset();
     form.clearErrors();
@@ -271,12 +505,20 @@ function onEntered() {
 // runs after the dialog has finished closing (Cancel or after a successful save)
 function onClosed() {
     clearSearch();
+    resetEntered();
     isOpen.value = false;
     form.reset();
     form.clearErrors();
 }
 
-onBeforeUnmount(() => clearTimeout(searchTimer));
+onBeforeUnmount(() => {
+    clearTimeout(searchTimer);
+    clearTimeout(flashTimer);
+    clearTimeout(failSafe);
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    document.removeEventListener('pointerup', onPointerUp, true);
+    document.removeEventListener('pointercancel', onPointerUp, true);
+});
 
 // the page pauses its auto-refresh while this is true
 defineExpose({ open, isOpen });
@@ -286,116 +528,204 @@ defineExpose({ open, isOpen });
     <v-dialog
         v-model="show"
         persistent
-        scrollable
-        max-width="760"
+        max-width="1150"
         scrim="#0d1b38"
         opacity="0.55"
         @after-enter="onEntered"
         @after-leave="onClosed"
     >
-        <v-card class="popup-card" rounded="xl">
-            <form @submit.prevent="submit" autocomplete="off" novalidate>
-                <div class="popup-head">
-                    <h3 id="check-title">Add check numbers</h3>
-                    <p>Processing and To Be Advise vouchers that have no check number yet.</p>
-                </div>
+        <div class="dialog-wrap">
+            <!-- Main popup -->
+            <v-card class="popup-card main-card" rounded="xl">
+                <form @submit.prevent="submit" autocomplete="off" novalidate>
+                    <div class="popup-head">
+                        <h3 id="check-title">Add check numbers</h3>
+                        <p>Processing and To Be Advise vouchers that have no check number yet.</p>
+                    </div>
 
-                <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
+                    <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
 
-                <div class="fld">
-                    <label for="check-group">Document Type / Fund Name</label>
-                    <select id="check-group" ref="groupSelect" v-model="selected" :disabled="groups.length === 0">
-                        <option value="" disabled>Select a document type or fund name</option>
-                        <option v-for="g in groups" :key="g.key" :value="g.key">
-                            {{ g.name }} ({{ g.rows.length }})
-                        </option>
-                    </select>
-                </div>
-
-                <div class="fld">
-                    <label for="check-dv">DV No.</label>
-                    <div class="search-row">
-                        <input
-                            id="check-dv"
-                            type="search"
-                            v-model="dvInput"
-                            placeholder="ex. 200-2026-10-0066"
-                            :disabled="!current"
-                            @keydown.enter.prevent="applyNow"
-                        />
-                        <button
-                            v-if="dvInput !== ''"
-                            type="button"
-                            class="btn btn-light"
-                            @click="clearSearch"
+                    <div class="fld">
+                        <label for="check-group">Document Type / Fund Name</label>
+                        <select
+                            id="check-group"
+                            ref="groupSelect"
+                            v-model="selected"
+                            :disabled="groups.length === 0 || locked"
                         >
-                            Show all
+                            <option value="" disabled>Select a document type or fund name</option>
+                            <option v-for="g in groups" :key="g.key" :value="g.key">
+                                {{ g.name }} ({{ g.rows.length }})
+                            </option>
+                        </select>
+                        <small v-if="locked" class="lock-note">
+                            Locked while check numbers are typed. Save them, or press x to remove them.
+                        </small>
+                    </div>
+
+                    <div class="fld">
+                        <label for="check-dv">DV No.</label>
+                        <div class="search-row">
+                            <input
+                                id="check-dv"
+                                type="search"
+                                v-model="dvInput"
+                                placeholder="ex. 200-2026-10-0066"
+                                :disabled="!current"
+                                @keydown.enter.prevent="applyNow"
+                            />
+                            <button
+                                v-if="dvInput !== ''"
+                                type="button"
+                                class="btn btn-light"
+                                @click="clearSearch"
+                            >
+                                Show all
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="list">
+                        <div v-if="loading && rows.length === 0" class="empty">Loading vouchers…</div>
+                        <div v-else-if="groups.length === 0" class="empty">
+                            No Processing or To Be Advise voucher is waiting for a check number.
+                        </div>
+                        <div v-else-if="!current" class="empty">
+                            Select a document type or fund name to see its vouchers.
+                        </div>
+                        <div v-else-if="matches.length === 0" class="empty" role="status">No vouchers found</div>
+                        <div v-else-if="view.length === 0" class="empty" role="status">{{ coveredText }}</div>
+
+                        <div v-else ref="scroller" class="scroller">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th class="c-dv">DV No.</th>
+                                        <th class="c-part">Particulars</th>
+                                        <th class="c-check">Check No.</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr
+                                        v-for="r in view"
+                                        :key="r.id"
+                                        :class="{ focus: isMatch(r), bad: form.errors['checks.' + r.id] }"
+                                    >
+                                        <td class="c-dv">{{ r.dv_number }}</td>
+                                        <td class="c-part">{{ r.particulars }}</td>
+                                        <td class="c-check">
+                                            <input
+                                                type="text"
+                                                inputmode="numeric"
+                                                maxlength="20"
+                                                placeholder="ex. 7569"
+                                                :value="form.checks[r.id] ?? ''"
+                                                :aria-label="`Check number for ${r.dv_number}`"
+                                                :aria-invalid="form.errors['checks.' + r.id] ? 'true' : undefined"
+                                                @input="onCheckInput(r.id, $event)"
+                                                @blur="onMainBlur(r.id, $event)"
+                                                @keydown.enter.prevent="onEnterMain"
+                                            />
+                                            <small v-if="form.errors['checks.' + r.id]" class="row-error">
+                                                {{ form.errors['checks.' + r.id] }}
+                                            </small>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="popup-actions">
+                        <span class="count">{{ typedCount }} to save</span>
+                        <button type="button" class="btn btn-light" @click="close">Cancel</button>
+                        <button type="submit" class="btn" :disabled="form.processing || !current">
+                            {{ form.processing ? 'Saving…' : 'Save Check Numbers' }}
                         </button>
                     </div>
+                </form>
+            </v-card>
+
+            <!-- Entered values: beside the popup, below it on narrow screens -->
+            <v-card
+                class="popup-card side-card"
+                rounded="xl"
+                role="region"
+                aria-labelledby="entered-title"
+            >
+                <div class="side-head">
+                    <h3 id="entered-title">Entered values</h3>
+                    <span class="pill">{{ enteredRows.length }}</span>
                 </div>
+                <p class="side-note">Check numbers you typed. Edit them here, or press x to remove one.</p>
 
-                <div class="list">
-                    <div v-if="loading && rows.length === 0" class="empty">Loading vouchers…</div>
-                    <div v-else-if="groups.length === 0" class="empty">
-                        No Processing or To Be Advise voucher is waiting for a check number.
+                <div ref="cardScroller" class="entries">
+                    <div class="entries-head">
+                        <span>DV No.</span>
+                        <span>Check No.</span>
+                        <span aria-hidden="true"></span>
                     </div>
-                    <div v-else-if="!current" class="empty">
-                        Select a document type or fund name to see its vouchers.
-                    </div>
-                    <div v-else-if="view.length === 0" class="empty" role="status">No vouchers found</div>
 
-                    <div v-else ref="scroller" class="scroller">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th class="c-dv">DV No.</th>
-                                    <th class="c-part">Particulars</th>
-                                    <th class="c-check">Check No.</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="r in view"
-                                    :key="r.id"
-                                    :class="{ focus: isMatch(r), bad: form.errors['checks.' + r.id] }"
+                    <div class="entries-body">
+                        <div v-if="enteredRows.length === 0" class="entries-empty">
+                            Nothing entered yet.
+                        </div>
+
+                        <div
+                            v-for="r in enteredRows"
+                            :key="r.id"
+                            class="entry"
+                            :class="{ flash: flashId === r.id, bad: form.errors['checks.' + r.id] }"
+                            :data-entry="r.id"
+                        >
+                            <span class="e-dv">{{ r.dv_number }}</span>
+
+                            <input
+                                type="text"
+                                inputmode="numeric"
+                                maxlength="20"
+                                placeholder="ex. 7569"
+                                :value="form.checks[r.id] ?? ''"
+                                :aria-label="`Check number for ${r.dv_number}`"
+                                :aria-invalid="form.errors['checks.' + r.id] ? 'true' : undefined"
+                                @input="onCheckInput(r.id, $event)"
+                                @blur="onCardBlur(r.id, $event)"
+                                @keydown.enter.prevent="onEnterCard"
+                            />
+
+                            <button
+                                type="button"
+                                class="e-x"
+                                :aria-label="`Remove the check number for ${r.dv_number}`"
+                                @click="clearEntry(r.id)"
+                            >
+                                <svg
+                                    width="14"
+                                    height="14"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2.4"
+                                    stroke-linecap="round"
+                                    aria-hidden="true"
                                 >
-                                    <td class="c-dv">{{ r.dv_number }}</td>
-                                    <td class="c-part">{{ r.particulars }}</td>
-                                    <td class="c-check">
-                                        <input
-                                            type="text"
-                                            inputmode="numeric"
-                                            maxlength="20"
-                                            placeholder="ex. 7569"
-                                            :value="form.checks[r.id] ?? ''"
-                                            :aria-label="`Check number for ${r.dv_number}`"
-                                            :aria-invalid="form.errors['checks.' + r.id] ? 'true' : undefined"
-                                            @input="onCheckInput(r.id, $event)"
-                                        />
-                                        <small v-if="form.errors['checks.' + r.id]" class="row-error">
-                                            {{ form.errors['checks.' + r.id] }}
-                                        </small>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
+                                    <path d="M6 6l12 12M18 6L6 18" />
+                                </svg>
+                            </button>
+
+                            <small v-if="form.errors['checks.' + r.id]" class="row-error">
+                                {{ form.errors['checks.' + r.id] }}
+                            </small>
+                        </div>
                     </div>
                 </div>
-
-                <div class="popup-actions">
-                    <span class="count">{{ typedCount }} to save</span>
-                    <button type="button" class="btn btn-light" @click="close">Cancel</button>
-                    <button type="submit" class="btn" :disabled="form.processing || !current">
-                        {{ form.processing ? 'Saving…' : 'Save Check Numbers' }}
-                    </button>
-                </div>
-            </form>
-        </v-card>
+            </v-card>
+        </div>
     </v-dialog>
 </template>
 
 <style scoped>
-/* v-dialog moves its content outside .page, so the colors are defined here on the card
+/* v-dialog moves its content outside .page, so the colors are defined here on the cards
    (same variables and values as .page in EmployeeHomePage.vue). */
 .popup-card {
     --navy: #14274e;
@@ -421,6 +751,30 @@ defineExpose({ open, isOpen });
 .popup-card,
 .popup-card * {
     box-sizing: border-box;
+}
+
+/* ----- Layout: popup and Entered values side by side ----- */
+.dialog-wrap {
+    display: flex;
+    align-items: stretch;
+    gap: 16px;
+    width: 100%;
+    min-height: 0;
+}
+
+.main-card {
+    flex: 1 1 0;
+    min-width: 0;
+    max-height: calc(100vh - 48px);
+}
+
+.side-card {
+    flex: 0 0 370px;
+    padding: 26px 22px;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 48px);
+    overflow: hidden;
 }
 
 .popup-head {
@@ -472,7 +826,8 @@ defineExpose({ open, isOpen });
 
 .fld select:focus,
 .fld input:focus,
-td input:focus {
+td input:focus,
+.entry input:focus {
     outline: none;
     border-color: var(--navy);
     box-shadow: 0 0 0 3px rgba(212, 165, 58, 0.35);
@@ -482,6 +837,13 @@ td input:focus {
 .fld input:disabled {
     background: #f3f5fa;
     cursor: not-allowed;
+}
+
+.lock-note {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 .search-row {
@@ -646,6 +1008,179 @@ td input[aria-invalid='true'] {
     outline-offset: 2px;
 }
 
+/* ----- Entered values card ----- */
+.side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.side-head h3 {
+    margin: 0;
+    font-size: 18px;
+}
+
+.pill {
+    min-width: 26px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #eef1f6;
+    color: var(--navy);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.side-note {
+    margin: 2px 0 12px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* A plain list on the white card: gray header row, then one tight row per entry.
+   --gx is the side room an entry needs to grow to 1.1 without being cut off. */
+.entries {
+    --gx: 16px;
+    flex: 1 1 0;
+    min-height: 200px;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.entries-head,
+.entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 104px 26px;
+    align-items: center;
+    column-gap: 8px;
+}
+
+/* same gray header look as the main list */
+.entries-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 9px calc(var(--gx) + 6px);
+    border-bottom: 1px solid var(--line);
+    background: #f7f9fc;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.entries-body {
+    padding: 0 var(--gx) 8px;
+}
+
+.entries-empty {
+    padding: 28px 8px;
+    color: var(--muted);
+    text-align: center;
+}
+
+.entry {
+    position: relative;
+    row-gap: 2px;
+    padding: 5px 6px;
+    border: 1px solid transparent;
+    border-bottom-color: var(--line);
+    scroll-margin-top: 44px; /* room for the sticky header when the entry is scrolled into view */
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.entry:last-child {
+    border-bottom-color: transparent;
+}
+
+.entry.bad {
+    background: var(--danger-soft);
+}
+
+/* a search matched this entry: grow a little, gold border and glow */
+.entry.flash {
+    z-index: 1;
+    transform: scale(1.1);
+    border-color: var(--gold);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(212, 165, 58, 0.35), 0 8px 20px rgba(20, 39, 78, 0.18);
+}
+
+.e-dv {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+    color: var(--navy);
+}
+
+.e-x {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.e-x:hover {
+    background: #eef1f6;
+    color: var(--danger);
+}
+
+.e-x:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.entry input {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #cfd6e4;
+    border-radius: 8px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.entry input[aria-invalid='true'] {
+    border-color: var(--danger);
+}
+
+.entry .row-error {
+    grid-column: 1 / -1;
+    margin-top: 0;
+    text-align: right;
+}
+
+/* ----- Narrow screens: Entered values goes below the popup ----- */
+@media (max-width: 1050px) {
+    .dialog-wrap {
+        flex-direction: column;
+        max-height: calc(100vh - 48px);
+        overflow-y: auto;
+    }
+
+    .main-card,
+    .side-card {
+        flex: none;
+        max-height: none;
+        overflow: visible;
+    }
+
+    .entries {
+        flex: none;
+        min-height: 120px;
+        max-height: 260px;
+    }
+}
+
 @media (max-width: 640px) {
     .popup-card {
         padding: 18px;
@@ -658,8 +1193,14 @@ td input[aria-invalid='true'] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .btn {
+    .btn,
+    .entry {
         transition: none;
+    }
+
+    /* no growing: the gold border and glow still show */
+    .entry.flash {
+        transform: none;
     }
 }
 </style>
