@@ -116,16 +116,43 @@ class VoucherController extends Controller
     /** Vouchers in these statuses can get a check number (Processing + To Be Advise). */
     private const CHECKABLE_STATUSES = ['received', 'to be advise'];
 
+    /**
+     * Moves a voucher one step. For "release" the dialog can also send:
+     *   check_number  only when the voucher has none saved (required then)
+     *   new_amount    optional; saved to `new_amount` (the original `amount` is never touched)
+     * Everything is saved in one transaction, so a refused check number or amount
+     * leaves the voucher exactly as it was.
+     */
     public function updateStatus(Request $request, Vouchers $voucher)
     {
+        // Strip thousands separators before validating ("14,500.00" -> "14500.00")
+        if ($request->filled('new_amount')) {
+            $request->merge([
+                'new_amount' => str_replace(',', '', trim((string) $request->input('new_amount'))),
+            ]);
+        }
+
         $data = $request->validate([
-            'action' => ['required', Rule::in(array_keys(self::TRANSITIONS))],
+            'action'       => ['required', Rule::in(array_keys(self::TRANSITIONS))],
+            'check_number' => ['nullable', 'string', 'regex:/^[0-9]{1,20}$/'],
+            // decimal(14,2): up to 12 digits before the dot, up to 2 after
+            'new_amount'   => ['bail', 'nullable', 'numeric', 'min:0.01', 'regex:/^\d{1,12}(\.\d{1,2})?$/'],
+        ], [
+            'check_number.regex' => 'Digits only, up to 20 characters.',
+            'new_amount.numeric' => 'Please input a valid amount!',
+            'new_amount.min'     => 'The amount must be greater than 0.',
+            'new_amount.regex'   => 'Up to 12 digits and 2 decimals.',
         ]);
 
         $step   = self::TRANSITIONS[$data['action']];
         $userId = $request->user()->id;
 
-        $updated = DB::transaction(function () use ($voucher, $step, $userId) {
+        // Only the release step uses these two
+        $isRelease   = $data['action'] === 'release';
+        $checkNumber = $isRelease ? trim((string) ($data['check_number'] ?? '')) : '';
+        $newAmount   = $isRelease ? trim((string) ($data['new_amount'] ?? '')) : '';
+
+        $updated = DB::transaction(function () use ($voucher, $step, $userId, $isRelease, $checkNumber, $newAmount) {
             // Lock the row so two people can't move the same voucher at once
             $fresh = Vouchers::whereKey($voucher->id)->lockForUpdate()->first();
 
@@ -133,10 +160,51 @@ class VoucherController extends Controller
                 return null;
             }
 
-            $fresh->update(['status' => $step['to']]); // updated_at is set automatically
+            $changes = ['status' => $step['to']];
+
+            if ($isRelease) {
+                // A check number already saved is never overwritten or asked for again
+                if (trim((string) $fresh->check_number) === '') {
+                    if ($checkNumber === '') {
+                        throw ValidationException::withMessages([
+                            'check_number' => 'Please input a valid check number!',
+                        ]);
+                    }
+
+                    if (Vouchers::where('check_number', $checkNumber)->exists()) {
+                        throw ValidationException::withMessages([
+                            'check_number' => 'Check number already exists',
+                        ]);
+                    }
+
+                    $changes['check_number'] = $checkNumber;
+                }
+
+                if ($newAmount !== '') {
+                    $changes['new_amount'] = number_format((float) $newAmount, 2, '.', '');
+                }
+            }
+
+            // What the tables showed before this save: new_amount if set, else the original
+            $amountBefore = (float) ($fresh->new_amount ?? $fresh->amount);
+
+            $fresh->update($changes); // updated_at is set automatically
+
+            if (isset($changes['check_number'])) {
+                AuditLogs::checkNumberAdded($fresh->id, $userId, $changes['check_number']);
+            }
+
+            if (isset($changes['new_amount'])) {
+                $amountAfter = (float) $changes['new_amount'];
+
+                if (round($amountBefore, 2) !== round($amountAfter, 2)) {
+                    AuditLogs::amountChanged($fresh->id, $userId, $amountBefore, $amountAfter);
+                }
+            }
 
             $this->logStatusChange($fresh, $step['from'], $step['to'], $userId);
 
+            // $fresh now carries the saved new_amount, which the email reads
             return $fresh;
         });
 

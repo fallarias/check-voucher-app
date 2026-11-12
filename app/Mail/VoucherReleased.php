@@ -53,6 +53,26 @@ class VoucherReleased extends Mailable
         return self::THEMES[$this->status] ?? self::THEMES['completed'];
     }
 
+    /**
+     * No new_amount saved: one "Amount" row with the voucher's amount (as before).
+     * new_amount saved: "Original Amount" (amount) and "Updated Amount" (new_amount).
+     */
+    private function amountRows(): array
+    {
+        $peso = fn ($n) => new HtmlString('&#8369; ' . number_format((float) $n, 2));
+
+        $new = $this->voucher->new_amount;
+
+        if ($new === null || trim((string) $new) === '') {
+            return ['Amount' => $peso($this->voucher->amount)];
+        }
+
+        return [
+            'Original Amount' => $peso($this->voucher->amount),
+            'Updated Amount'  => $peso($new),
+        ];
+    }
+
     public function envelope(): Envelope
     {
         return new Envelope(
@@ -70,9 +90,9 @@ class VoucherReleased extends Mailable
                 'name' => Names::title($this->voucher->payee_name),
                 // Plain strings are escaped by Blade; HtmlString is output as-is (already escaped here)
                 'rows' => [
-                    'Voucher no.' => '#' . $this->voucher->id,
+                    'Check No.' => '#' . $this->voucher->check_number,
                     'Particulars' => new HtmlString(nl2br(e($this->voucher->particulars))),
-                    'Amount'      => new HtmlString('&#8369; ' . number_format((float) $this->voucher->amount, 2)),
+                    ...$this->amountRows(),
                 ],
             ],
         );

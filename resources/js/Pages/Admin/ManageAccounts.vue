@@ -157,7 +157,7 @@ async function setStatus(user, status) {
         {
             preserveScroll: true,
             onError: (errors) =>
-                showNotice('bad', errors.status || 'Something went wrong. Please try again.', 6000),
+                showNotice('bad', errors.status || 'Something went wrong. Please try again.', 3000),
             onFinish: () => (busyId.value = null),
         },
     );

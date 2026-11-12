@@ -63,6 +63,8 @@ class PageController extends Controller
                 'payee_email'   => $v->payee_email,
                 'date_check'    => Carbon::parse($v->date_check)->format('m/d/Y'),
                 'dv_number'     => $v->dv_number,
+                // the release dialog asks for a check number only when this is empty
+                'check_number'  => $v->check_number,
             ];
         }
 

@@ -4,6 +4,7 @@ import { Head, router } from '@inertiajs/vue3';
 import VoucherPanel from '@/Components/VoucherPanel.vue';
 import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 import AmountDialog from '@/Components/AmountDialog.vue';
+import ReleaseDialog from '@/Components/ReleaseDialog.vue';
 
 // Props from EmployeeVoucherController@index:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
@@ -117,7 +118,7 @@ const matches = computed(() =>
     ),
 );
 
-/* ----- Receive / advise / release ----- */
+/* ----- Receive / advise (release has its own dialog below) ----- */
 const processing = ref(null);
 const notice = ref('');
 let noticeTimer;
@@ -163,6 +164,13 @@ function openAmountDialog() {
     amountDialog.value?.open();
 }
 
+/* ----- Release dialog ("Release Voucher" button of the To Be Advise tab) ----- */
+const releaseDialog = ref(null);
+
+function openReleaseDialog(row) {
+    releaseDialog.value?.open(row);
+}
+
 /* ----- Auto-refresh: reloads only the `groups` prop ----- */
 const REFRESH_MS = 3000;
 let refreshing = false;
@@ -176,7 +184,8 @@ function refresh() {
         refreshing ||
         processing.value !== null ||
         checkDialog.value?.isOpen ||
-        amountDialog.value?.isOpen
+        amountDialog.value?.isOpen ||
+        releaseDialog.value?.isOpen
     ) {
         return;
     }
@@ -324,6 +333,7 @@ onBeforeUnmount(() => {
                 :per-page="filters.perPage"
                 :busy-id="processing"
                 @act="act"
+                @release="openReleaseDialog"
                 @add-check="openCheckDialog"
                 @add-amount="openAmountDialog"
             />
@@ -333,6 +343,9 @@ onBeforeUnmount(() => {
 
             <!-- v-dialog; opened from the pencil "Amount" button -->
             <AmountDialog ref="amountDialog" :rows="amountables" />
+
+            <!-- v-dialog; opened from the "Release Voucher" button -->
+            <ReleaseDialog ref="releaseDialog" />
         </main>
     </div>
 </template>

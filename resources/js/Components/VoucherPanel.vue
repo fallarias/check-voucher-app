@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'add-check', 'add-amount']);
+const emit = defineEmits(['update:page', 'act', 'release', 'add-check', 'add-amount']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -23,6 +23,15 @@ const ACTIONS = {
     'to be advise': { label: 'Release Voucher', action: 'release' },
 };
 const action = computed(() => ACTIONS[props.tabKey] ?? null);
+
+// "Release Voucher" opens the release dialog; the other buttons post right away
+function onAction(row) {
+    if (action.value.action === 'release') {
+        emit('release', row);
+    } else {
+        emit('act', row, action.value.action);
+    }
+}
 
 // "Add Check Number" and "Amount" only on Processing and To Be Advise
 const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
@@ -139,7 +148,7 @@ const info = computed(() => {
                     variant="flat"
                     rounded="lg"
                     :disabled="busyId !== null"
-                    @click="emit('act', item, action.action)"
+                    @click="onAction(item)"
                 >
                     {{ busyId === item.id ? 'Saving…' : action.label }}
                 </v-btn>
