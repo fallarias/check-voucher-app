@@ -134,6 +134,9 @@ function onAmountInput(item, e) {
 // Errors from Laravel arrive as "items.0.amount", "items.1.document_name", ...
 const itemError = (index, field) => !!form.errors[`items.${index}.${field}`];
 
+// The message itself (used under the DV number input)
+const itemErrorText = (index, field) => form.errors[`items.${index}.${field}`] || '';
+
 const saved = ref(false);
 let hideTimer = null;
 
@@ -307,6 +310,8 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
                                         <v-text-field
                                             :id="`dv_number_${item.key}`"
                                             v-model="item.dv_number"
+                                            hide-details="auto"
+                                            :error-messages="itemErrorText(i, 'dv_number')"
                                             :error="itemError(i, 'dv_number')"
                                         />
                                     </div>
@@ -437,6 +442,17 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
 .page :deep(.v-alert),
 .page :deep(.v-input) {
     font-family: inherit;
+}
+
+/* No blue ring/border around the typed text when an input is focused (this page only).
+   The field's own border and gold glow (.v-field--focused in app.css) stay as they are. */
+.page :deep(.v-field input:focus),
+.page :deep(.v-field input:focus-visible),
+.page :deep(.v-field textarea:focus),
+.page :deep(.v-field textarea:focus-visible) {
+    outline: none;
+    box-shadow: none;
+    border-color: transparent;
 }
 
 /* ----- Header band ----- */

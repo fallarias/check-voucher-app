@@ -63,6 +63,10 @@ class VoucherController extends Controller
         ]);
 
         DB::transaction(function () use ($data) {
+            // Every DV number must be new (any status) and used once in this form.
+            // Runs first: if it fails, nothing below is written.
+            $this->assertUniqueDvNumbers($data['items']);
+
             $office = Offices::firstOrCreate([
                 'name' => strtoupper(trim($data['office_name'])),
             ]);
@@ -92,7 +96,7 @@ class VoucherController extends Controller
                     'payee_email'  => $item['payee_email'],
                     'status'       => 'waiting',
                     'date_check'   => $item['date_check'],
-                    'dv_number'    => $item['dv_number'],
+                    'dv_number'    => trim($item['dv_number']),
                 ]);
 
                 AuditLogs::newVoucher($new_voucher->id);
@@ -100,6 +104,52 @@ class VoucherController extends Controller
         });
 
         return redirect()->back()->with('success', "Voucher has been login.");
+    }
+
+    /**
+     * Rejects the whole submission when a DV number (spaces trimmed)
+     * - already exists on any voucher, in any status, or
+     * - appears more than once in this submission.
+     * Errors are keyed "items.<line index>.dv_number" so the page can mark that line.
+     * No unique index is used: the table may already hold duplicates.
+     */
+    private function assertUniqueDvNumbers(array $items): void
+    {
+        $dvs = array_map(
+            fn ($item) => trim((string) ($item['dv_number'] ?? '')),
+            array_values($items)
+        );
+
+        $unique   = array_values(array_unique($dvs));
+        $existing = [];
+
+        if ($unique) {
+            $marks    = implode(',', array_fill(0, count($unique), '?'));
+            $existing = Vouchers::whereRaw("TRIM(dv_number) IN ({$marks})", $unique)
+                ->pluck('dv_number')
+                ->map(fn ($n) => mb_strtolower(trim((string) $n)))
+                ->all();
+        }
+
+        $existing = array_flip($existing);
+        $seen     = [];
+        $errors   = [];
+
+        foreach ($dvs as $i => $dv) {
+            $key = mb_strtolower($dv);
+
+            if (isset($existing[$key])) {
+                $errors["items.{$i}.dv_number"] = "DV number {$dv} already exists.";
+            } elseif (isset($seen[$key])) {
+                $errors["items.{$i}.dv_number"] = "DV number {$dv} is repeated in this form.";
+            }
+
+            $seen[$key] = true;
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     /**
@@ -171,9 +221,14 @@ class VoucherController extends Controller
                         ]);
                     }
 
-                    if (Vouchers::where('check_number', $checkNumber)->exists()) {
+                    // Any other voucher, in any status (this voucher itself is ignored)
+                    if (
+                        Vouchers::where('check_number', $checkNumber)
+                            ->where('id', '!=', $fresh->id)
+                            ->exists()
+                    ) {
                         throw ValidationException::withMessages([
-                            'check_number' => 'Check number already exists',
+                            'check_number' => "Check number {$checkNumber} is already used.",
                         ]);
                     }
 
@@ -247,7 +302,8 @@ class VoucherController extends Controller
             'checks.*.regex'    => 'Digits only, up to 20 characters.',
         ]);
 
-        $checks = $data['checks']; // voucher id => check number (string)
+        // voucher id => check number (string, spaces trimmed)
+        $checks = array_map(fn ($n) => trim((string) $n), $data['checks']);
         $userId = $request->user()->id;
 
         DB::transaction(function () use ($checks, $userId) {
@@ -257,11 +313,10 @@ class VoucherController extends Controller
                 ->get()
                 ->keyBy('id');
 
-            // Check numbers that already belong to some voucher
-            $taken = Vouchers::whereIn('check_number', array_values($checks))
-                ->pluck('check_number')
-                ->map(fn ($n) => (string) $n)
-                ->all();
+            // Every voucher that already has one of these check numbers (any status)
+            $takenBy = Vouchers::whereIn('check_number', array_values($checks))
+                ->get(['id', 'check_number'])
+                ->groupBy(fn ($v) => (string) $v->check_number);
 
             // DV numbers used by more than one voucher (dv_number is not unique in the table)
             $duplicatedDvs = Vouchers::whereIn('dv_number', $vouchers->pluck('dv_number')->unique()->values()->all())
@@ -292,9 +347,19 @@ class VoucherController extends Controller
                     continue;
                 }
 
-                // Typed twice in this batch, or already saved on another voucher
-                if (count(array_keys($checks, $number, true)) > 1 || in_array($number, $taken, true)) {
-                    $errors[$key] = 'Check number already exists';
+                // Already saved on another voucher (this voucher itself is ignored)
+                $usedElsewhere = $takenBy
+                    ->get($number, collect())
+                    ->contains(fn ($v) => (int) $v->id !== (int) $id);
+
+                if ($usedElsewhere) {
+                    $errors[$key] = "Check number {$number} is already used.";
+                    continue;
+                }
+
+                // Typed more than once in this request
+                if (count(array_keys($checks, $number, true)) > 1) {
+                    $errors[$key] = "Check number {$number} is repeated in this request.";
                 }
             }
 
