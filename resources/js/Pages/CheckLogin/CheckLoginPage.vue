@@ -265,14 +265,14 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
                                 />
                             </div>
 
-                            <div class="field full">
+                            <!-- <div class="field full">
                                 <label for="fund">FUND NAME</label>
                                 <v-text-field
                                     id="fund"
                                     v-model="form.fund"
                                     :error="!!form.errors.fund"
                                 />
-                            </div>
+                            </div> -->
                         </div>
                     </fieldset>
 

@@ -5,17 +5,20 @@ import VoucherPanel from '@/Components/VoucherPanel.vue';
 import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 import AmountDialog from '@/Components/AmountDialog.vue';
 import ReleaseDialog from '@/Components/ReleaseDialog.vue';
+import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 
 // Props from EmployeeVoucherController@index:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
 //   today:  string  (already formatted, Asia/Manila)
 //   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 //   amountables: lazy prop, only present after the "Amount" dialog asks for it
+//   docTypes: document types for the Excel export dialog (Released tab)
 const props = defineProps({
     groups: { type: Object, required: true },
     today: { type: String, default: '' },
     checkables: { type: Array, default: () => [] },
     amountables: { type: Array, default: () => [] },
+    docTypes: { type: Array, default: () => [] },
 });
 
 // `key` is the status saved in the database; `slug` is used for element ids (no spaces)
@@ -171,6 +174,13 @@ function openReleaseDialog(row) {
     releaseDialog.value?.open(row);
 }
 
+/* ----- Excel export dialog ("Export Excel" button of the Released tab) ----- */
+const exportDialog = ref(null);
+
+function openExportDialog() {
+    exportDialog.value?.open();
+}
+
 /* ----- Auto-refresh: reloads only the `groups` prop ----- */
 const REFRESH_MS = 3000;
 let refreshing = false;
@@ -185,7 +195,8 @@ function refresh() {
         processing.value !== null ||
         checkDialog.value?.isOpen ||
         amountDialog.value?.isOpen ||
-        releaseDialog.value?.isOpen
+        releaseDialog.value?.isOpen ||
+        exportDialog.value?.isOpen
     ) {
         return;
     }
@@ -336,6 +347,7 @@ onBeforeUnmount(() => {
                 @release="openReleaseDialog"
                 @add-check="openCheckDialog"
                 @add-amount="openAmountDialog"
+                @export="openExportDialog"
             />
 
             <!-- v-dialog; opened from the "Add Check Number" button -->
@@ -346,6 +358,9 @@ onBeforeUnmount(() => {
 
             <!-- v-dialog; opened from the "Release Voucher" button -->
             <ReleaseDialog ref="releaseDialog" />
+
+            <!-- v-dialog; opened from the "Export Excel" button of the Released tab -->
+            <ExportReportDialog ref="exportDialog" :doc-types="docTypes" />
         </main>
     </div>
 </template>

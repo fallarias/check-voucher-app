@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\PageController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\VoucherController;
 use Illuminate\Support\Facades\Route;
 
@@ -23,5 +24,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/vouchers/{voucher}/status',  'updateStatus')  ->name('vouchers.status');
         Route::post('/vouchers/check-numbers',     'saveCheckNumbers')->name('vouchers.check_numbers');
         Route::post('/vouchers/amounts',           'saveNewAmounts')->name('vouchers.amounts');
+    });
+
+    // ── Report of Checks Issued (Excel) ──────────────────────────────────────
+    Route::controller(ReportController::class)->group(function () {
+        Route::get('/reports/checks-issued/check',    'check')   ->name('reports.checks_issued.check');
+        Route::get('/reports/checks-issued/download', 'download')->name('reports.checks_issued.download');
     });
 });

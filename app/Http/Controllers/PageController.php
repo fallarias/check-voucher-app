@@ -72,6 +72,10 @@ class PageController extends Controller
             'groups' => $groups,
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
 
+            // options of the Document type dropdown in the Excel export dialog (Released tab):
+            // every document type with the number of its Released vouchers, e.g. "GENERAL (90)"
+            'docTypes' => $this->releasedDocTypeCounts(),
+
             // Only built when the page asks for it (router.reload({ only: ['checkables'] })),
             // so the 3-second auto-refresh never pays for it.
             'checkables' => Inertia::optional(fn () => $this->checkables()),
@@ -244,5 +248,38 @@ class PageController extends Controller
     /** The four lists shown on the page, keyed by the status stored in the database. */
     private const STATUSES = ['waiting', 'received', 'to be advise', 'release'];
 
+    /**
+     * Document types for the Excel export dialog. Per type, Released vouchers only:
+     * the count, the lowest / highest check number (compared as numbers, the same CAST the
+     * export uses) and the earliest / latest check date. Done in one grouped query; nothing
+     * is loaded per voucher. A value is null when the type has none.
+     *
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    private function releasedDocTypeCounts()
+    {
+        $stats = Vouchers::where('status', 'release')
+            ->selectRaw("document_id,
+                COUNT(*) AS total,
+                MIN(CASE WHEN check_number REGEXP '^[0-9]+$' THEN CAST(check_number AS UNSIGNED) END) AS min_check,
+                MAX(CASE WHEN check_number REGEXP '^[0-9]+$' THEN CAST(check_number AS UNSIGNED) END) AS max_check,
+                MIN(DATE(date_check)) AS min_date,
+                MAX(DATE(date_check)) AS max_date")
+            ->groupBy('document_id')
+            ->get()
+            ->keyBy('document_id');
 
+        return Documents::orderBy('name')->get(['id', 'name'])->map(function ($d) use ($stats) {
+            $s = $stats[$d->id] ?? null;
+
+            return [
+                'name'      => $d->name,
+                'count'     => (int) ($s->total ?? 0),
+                'min_check' => isset($s->min_check) ? (string) $s->min_check : null,
+                'max_check' => isset($s->max_check) ? (string) $s->max_check : null,
+                'min_date'  => $s->min_date ?? null, // 'Y-m-d'
+                'max_date'  => $s->max_date ?? null,
+            ];
+        })->values();
+    }
 }

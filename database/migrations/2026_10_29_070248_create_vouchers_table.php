@@ -27,6 +27,7 @@ return new class extends Migration
             $table->string('status');
             $table->string('check_number')->nullable();
             $table->string('dv_number');
+            $table->boolean('is_cancelled')->default(false);
             $table->timestamp('date_check');
             $table->timestamps();
 

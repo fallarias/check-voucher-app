@@ -21,7 +21,12 @@ class Vouchers extends Model
         'status',
         'check_number',
         'dv_number',
+        'is_cancelled',
         'date_check',
+    ];
+
+    protected $casts = [
+        'is_cancelled' => 'boolean',
     ];
 
     public function office()

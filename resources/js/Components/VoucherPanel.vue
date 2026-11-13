@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'release', 'add-check', 'add-amount']);
+const emit = defineEmits(['update:page', 'act', 'release', 'add-check', 'add-amount', 'export']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -93,6 +93,18 @@ const info = computed(() => {
             <i class="dot"></i>
             <h2>{{ label }} vouchers</h2>
             <div class="head-right">
+                <v-btn
+                    v-if="tabKey === 'release'"
+                    class="text-none"
+                    color="primary"
+                    variant="flat"
+                    rounded="lg"
+                    size="medium"
+                    prepend-icon="mdi-file-excel"
+                    @click="emit('export')"
+                >
+                    Export Excel
+                </v-btn>
                 <v-btn
                     v-if="canAddCheck"
                     class="text-none"
