@@ -6,7 +6,9 @@ import Swal from 'sweetalert2';
 // Opened from EmployeeHomePage.vue with open(), from the Excel button of the Released tab.
 //   docTypes: { name, count, min_check, max_check, min_date, max_date }[]
 //                       every document type with its number of Released vouchers and the first / last
-//                       Released check number and check date (used only as placeholders and hints)
+//                       Released check number and check date. They give the placeholders and hints, and
+//                       they are also the limits: From / To cannot be below the first or above the last
+//                       value of the selected type (no limit when the type has none).
 //                       (from PageController), shown like "GENERAL (90)". No fund names here:
 //                       the fund name is free text typed by the user, never a list.
 //
@@ -53,6 +55,30 @@ function dmy(iso) {
 const fromDateHint = computed(() => dmy(selectedType.value?.min_date));
 const toDateHint = computed(() => dmy(selectedType.value?.max_date));
 
+// Limits of the selected document type (null = no limit)
+const minDate = computed(() => selectedType.value?.min_date ?? null);
+const maxDate = computed(() => selectedType.value?.max_date ?? null);
+
+function outsideDates(value) {
+    return (minDate.value && value < minDate.value) || (maxDate.value && value > maxDate.value);
+}
+
+function outsideChecks(value) {
+    const min = selectedType.value?.min_check ?? null;
+    const max = selectedType.value?.max_check ?? null;
+
+    return (min !== null && BigInt(value) < BigInt(min)) || (max !== null && BigInt(value) > BigInt(max));
+}
+
+// the allowed range changed: forget the typed values and their errors
+function onTypeChange() {
+    form.from = '';
+    form.to = '';
+    form.check_from = '';
+    form.check_to = '';
+    form.clearErrors('document_type', 'from', 'to', 'check_from', 'check_to');
+}
+
 // digits only, as the user types or pastes
 function digitsOnly(field) {
     form[field] = form[field].replace(/\D/g, '');
@@ -81,13 +107,24 @@ function submit() {
     } else if (form.range_by === 'date') {
         if (form.from === '') errors.from = 'Please select a From date.';
         if (form.to === '') errors.to = 'Please select a To date.';
-        if (form.from !== '' && form.to !== '' && form.from > form.to) {
+
+        const dateMsg = `Date must be between ${dmy(minDate.value)} and ${dmy(maxDate.value)}.`;
+        if (form.from !== '' && outsideDates(form.from)) errors.from = dateMsg;
+        if (form.to !== '' && outsideDates(form.to)) errors.to = dateMsg;
+
+        if (!errors.to && form.from !== '' && form.to !== '' && form.from > form.to) {
             errors.to = 'The From date cannot be after the To date.';
         }
     } else {
         if (form.check_from === '') errors.check_from = 'Please input the Check number from.';
         if (form.check_to === '') errors.check_to = 'Please input the Check number to.';
-        if (form.check_from !== '' && form.check_to !== '' && BigInt(form.check_from) > BigInt(form.check_to)) {
+
+        const checkMsg = `Check number must be between ${selectedType.value?.min_check} and ${selectedType.value?.max_check}.`;
+        if (form.check_from !== '' && outsideChecks(form.check_from)) errors.check_from = checkMsg;
+        if (form.check_to !== '' && outsideChecks(form.check_to)) errors.check_to = checkMsg;
+
+        if (!errors.check_to && form.check_from !== '' && form.check_to !== ''
+            && BigInt(form.check_from) > BigInt(form.check_to)) {
             errors.check_to = 'Check number from cannot be bigger than Check number to.';
         }
     }
@@ -228,7 +265,7 @@ defineExpose({ open, isOpen });
                         v-model="form.document_type"
                         :disabled="docTypes.length === 0"
                         :aria-invalid="form.errors.document_type ? 'true' : undefined"
-                        @change="form.clearErrors('document_type')"
+                        @change="onTypeChange"
                     >
                         <option v-if="docTypes.length === 0" value="" disabled>No document types yet</option>
                         <option v-for="d in docTypes" :key="d.name" :value="d.name">{{ d.name }} ({{ d.count }})</option>
@@ -259,6 +296,8 @@ defineExpose({ open, isOpen });
                         <input
                             id="export-from"
                             type="date"
+                            :min="minDate ?? undefined"
+                            :max="maxDate ?? undefined"
                             v-model="form.from"
                             :aria-invalid="form.errors.from ? 'true' : undefined"
                             @input="form.clearErrors('from', 'to')"
@@ -272,6 +311,8 @@ defineExpose({ open, isOpen });
                         <input
                             id="export-to"
                             type="date"
+                            :min="minDate ?? undefined"
+                            :max="maxDate ?? undefined"
                             v-model="form.to"
                             :aria-invalid="form.errors.to ? 'true' : undefined"
                             @input="form.clearErrors('from', 'to')"

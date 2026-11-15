@@ -99,6 +99,62 @@ class ReportController extends Controller
     }
 
     /**
+     * From / To cannot be below the first or above the last Released value of the selected
+     * document type (check dates, or check numbers compared as numbers). A document type
+     * with no Released vouchers (no first / last value) has no limit; the normal
+     * "no records" message handles it. Errors use the field names of the dialog.
+     */
+    private function assertInsideReleasedRange(string $by, array $data, $documentId): void
+    {
+        $limits = Vouchers::query()
+            ->where('status', self::EXPORT_STATUS)
+            ->where('document_id', $documentId)
+            ->selectRaw("MIN(DATE(date_check)) AS min_date,
+                MAX(DATE(date_check)) AS max_date,
+                MIN(CASE WHEN check_number REGEXP '^[0-9]+\$' THEN CAST(check_number AS UNSIGNED) END) AS min_check,
+                MAX(CASE WHEN check_number REGEXP '^[0-9]+\$' THEN CAST(check_number AS UNSIGNED) END) AS max_check")
+            ->first();
+
+        $errors = [];
+
+        if ($by === 'date') {
+            $min = $limits?->min_date;
+            $max = $limits?->max_date;
+
+            if ($min !== null && $max !== null) {
+                $message = sprintf(
+                    'Date must be between %s and %s.',
+                    Carbon::createFromFormat('Y-m-d', $min)->format('d/m/Y'),
+                    Carbon::createFromFormat('Y-m-d', $max)->format('d/m/Y')
+                );
+
+                foreach (['from', 'to'] as $field) {
+                    if ($data[$field] < $min || $data[$field] > $max) { // 'Y-m-d' strings compare correctly
+                        $errors[$field] = $message;
+                    }
+                }
+            }
+        } else {
+            $min = $limits?->min_check;
+            $max = $limits?->max_check;
+
+            if ($min !== null && $max !== null) {
+                $message = sprintf('Check number must be between %s and %s.', $min, $max);
+
+                foreach (['check_from', 'check_to'] as $field) {
+                    if ((int) $data[$field] < (int) $min || (int) $data[$field] > (int) $max) {
+                        $errors[$field] = $message;
+                    }
+                }
+            }
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
      * Validates the request and loads the released vouchers that match it.
      *
      * @return array<string, mixed>
@@ -155,6 +211,8 @@ class ReportController extends Controller
         ]);
 
         $documentId = Documents::where('name', $data['document_type'])->value('id');
+
+        $this->assertInsideReleasedRange($by, $data, $documentId);
 
         // Skip rule (both modes): only vouchers that are Released AND of the selected document type.
         // Anything else inside the range is left out without an error.
