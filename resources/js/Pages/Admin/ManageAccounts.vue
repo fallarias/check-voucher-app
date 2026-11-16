@@ -456,49 +456,98 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
                         </div>
                     </div>
 
-                    <div v-if="firstError(addForm)" class="modal-error" role="alert">{{ firstError(addForm) }}</div>
-
-                    <div class="fld">
-                        <label for="add-name">Name</label>
-                        <input id="add-name" ref="addNameInput" type="text" maxlength="100" v-model="addForm.name" />
-                    </div>
-
-                    <div class="fld">
-                        <label for="add-email">Email</label>
-                        <input id="add-email" type="email" maxlength="255" v-model="addForm.email" />
-                    </div>
-
-                    <div class="fld">
-                        <label for="add-password">Password</label>
-                        <div class="pw">
-                            <input
-                                id="add-password"
-                                :type="addShow ? 'text' : 'password'"
-                                v-model="addForm.password"
-                                autocomplete="new-password"
+                    <v-defaults-provider
+                        :defaults="{
+                            VTextField: {
+                                variant: 'outlined',
+                                density: 'compact',
+                                rounded: 'lg',
+                                color: '#14274e',
+                                hideDetails: 'auto',
+                            },
+                            VBtn: { color: '#14274e', variant: 'flat', rounded: 'lg' },
+                        }"
+                    >
+                        <div class="fld">
+                            <label for="add-name">Name</label>
+                            <v-text-field
+                                id="add-name"
+                                ref="addNameInput"
+                                v-model="addForm.name"
+                                :error-messages="addForm.errors.name"
+                                maxlength="100"
+                                aria-label="Name"
+                                @update:model-value="addForm.clearErrors('name')"
                             />
-                            <button type="button" class="toggle" aria-controls="add-password" @click="addShow = !addShow">
-                                {{ addShow ? 'Hide' : 'Show' }}
-                            </button>
                         </div>
-                        <div class="hint-row">
-                            <span>At least 8 characters.</span>
-                            <button
-                                type="button"
-                                class="link"
-                                @click="(addForm.password = generatePassword()), (addShow = true)"
-                            >
-                                Generate one
-                            </button>
-                        </div>
-                    </div>
 
-                    <div class="popup-actions">
-                        <button type="button" class="btn btn-light" @click="closeAdd">Cancel</button>
-                        <button type="submit" class="btn" :disabled="addForm.processing">
-                            {{ addForm.processing ? 'Creating…' : 'Create account' }}
-                        </button>
-                    </div>
+                        <div class="fld">
+                            <label for="add-email">Email</label>
+                            <v-text-field
+                                id="add-email"
+                                v-model="addForm.email"
+                                :error-messages="addForm.errors.email"
+                                type="email"
+                                maxlength="255"
+                                aria-label="Email"
+                                @update:model-value="addForm.clearErrors('email')"
+                            />
+                        </div>
+
+                        <div class="fld">
+                            <label for="add-password">Password</label>
+                            <v-text-field
+                                id="add-password"
+                                v-model="addForm.password"
+                                :error-messages="addForm.errors.password"
+                                :type="addShow ? 'text' : 'password'"
+                                autocomplete="new-password"
+                                aria-label="Password"
+                                @update:model-value="addForm.clearErrors('password')"
+                            >
+                                <template #append-inner>
+                                    <v-btn
+                                        class="toggle text-none"
+                                        type="button"
+                                        variant="text"
+                                        size="small"
+                                        density="compact"
+                                        aria-controls="add-password"
+                                        @click="addShow = !addShow"
+                                    >
+                                        {{ addShow ? 'Hide' : 'Show' }}
+                                    </v-btn>
+                                </template>
+                            </v-text-field>
+                            <div class="hint-row">
+                                <span>At least 8 characters.</span>
+                                <v-btn
+                                    class="link text-none"
+                                    type="button"
+                                    variant="text"
+                                    size="small"
+                                    density="compact"
+                                    @click="(addForm.password = generatePassword()), (addShow = true)"
+                                >
+                                    Generate one
+                                </v-btn>
+                            </div>
+                        </div>
+
+                        <div class="popup-actions">
+                            <v-btn
+                                class="btn-cancel text-none"
+                                type="button"
+                                variant="outlined"
+                                @click="closeAdd"
+                            >
+                                Cancel
+                            </v-btn>
+                            <v-btn class="btn-go text-none" type="submit" :disabled="addForm.processing">
+                                {{ addForm.processing ? 'Creating…' : 'Create account' }}
+                            </v-btn>
+                        </div>
+                    </v-defaults-provider>
                 </form>
             </v-card>
         </v-dialog>
@@ -523,37 +572,69 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
                         </div>
                     </div>
 
-                    <div v-if="firstError(resetForm)" class="modal-error" role="alert">{{ firstError(resetForm) }}</div>
-
-                    <div class="pw">
-                        <input
+                    <v-defaults-provider
+                        :defaults="{
+                            VTextField: {
+                                variant: 'outlined',
+                                density: 'compact',
+                                rounded: 'lg',
+                                color: '#14274e',
+                                hideDetails: 'auto',
+                            },
+                            VBtn: { color: '#14274e', variant: 'flat', rounded: 'lg' },
+                        }"
+                    >
+                        <v-text-field
                             ref="resetInput"
-                            :type="resetShow ? 'text' : 'password'"
                             v-model="resetForm.new_password"
+                            :error-messages="resetForm.errors.new_password"
+                            :type="resetShow ? 'text' : 'password'"
                             placeholder="New password"
                             autocomplete="new-password"
-                        />
-                        <button type="button" class="toggle" @click="resetShow = !resetShow">
-                            {{ resetShow ? 'Hide' : 'Show' }}
-                        </button>
-                    </div>
-                    <div class="hint-row">
-                        <span>At least 8 characters.</span>
-                        <button
-                            type="button"
-                            class="link"
-                            @click="(resetForm.new_password = generatePassword()), (resetShow = true)"
+                            aria-label="New password"
+                            @update:model-value="resetForm.clearErrors('new_password')"
                         >
-                            Generate one
-                        </button>
-                    </div>
+                            <template #append-inner>
+                                <v-btn
+                                    class="toggle text-none"
+                                    type="button"
+                                    variant="text"
+                                    size="small"
+                                    density="compact"
+                                    @click="resetShow = !resetShow"
+                                >
+                                    {{ resetShow ? 'Hide' : 'Show' }}
+                                </v-btn>
+                            </template>
+                        </v-text-field>
+                        <div class="hint-row">
+                            <span>At least 8 characters.</span>
+                            <v-btn
+                                class="link text-none"
+                                type="button"
+                                variant="text"
+                                size="small"
+                                density="compact"
+                                @click="(resetForm.new_password = generatePassword()), (resetShow = true)"
+                            >
+                                Generate one
+                            </v-btn>
+                        </div>
 
-                    <div class="popup-actions">
-                        <button type="button" class="btn btn-light" @click="closeReset">Cancel</button>
-                        <button type="submit" class="btn" :disabled="resetForm.processing">
-                            {{ resetForm.processing ? 'Saving…' : 'Save password' }}
-                        </button>
-                    </div>
+                        <div class="popup-actions">
+                            <v-btn
+                                class="btn-cancel text-none"
+                                type="button"
+                                variant="outlined"
+                                @click="closeReset"
+                            >
+                                Cancel
+                            </v-btn>
+                            <v-btn class="btn-go text-none" type="submit" :disabled="resetForm.processing">
+                                {{ resetForm.processing ? 'Saving…' : 'Save password' }}
+                            </v-btn>
+                        </div>
+                    </v-defaults-provider>
                 </form>
             </v-card>
         </v-dialog>
@@ -843,52 +924,6 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     box-sizing: border-box;
 }
 
-.popup-card .btn {
-    padding: 9px 16px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--navy);
-    color: #fff;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, transform 0.1s ease;
-}
-
-.popup-card .btn:hover:not(:disabled) {
-    background: #1f3a73;
-}
-
-.popup-card .btn:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-.popup-card .btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-.popup-card .btn-light {
-    background: #fff;
-    color: var(--navy);
-    border: 1px solid #cfd6e4;
-}
-
-.popup-card .btn-light:hover:not(:disabled) {
-    background: #f3f5fa;
-}
-
-.popup-card .btn:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .popup-card .btn {
-        transition: none;
-    }
-}
-
 .popup-head {
     display: flex;
     align-items: center;
@@ -908,16 +943,6 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     word-break: break-word;
 }
 
-.modal-error {
-    margin: 0 0 14px;
-    padding: 10px 14px;
-    border: 1px solid #f5c2be;
-    border-radius: 10px;
-    background: #fdeceb;
-    color: var(--danger);
-    font-weight: 500;
-}
-
 .fld {
     margin-bottom: 14px;
 }
@@ -929,50 +954,38 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     font-weight: 600;
 }
 
-.fld > input,
-.pw input {
-    width: 100%;
-    padding: 11px 12px;
-    border: 1px solid #cfd6e4;
-    border-radius: 8px;
+/* ----- v-text-field (same look as ExportReportDialog.vue) ----- */
+.popup-card :deep(.v-field) {
     background: #fff;
     color: var(--ink);
-    font: inherit;
+    font-size: 14px;
 }
 
-.fld > input:focus,
-.pw input:focus {
-    outline: none;
-    border-color: var(--navy);
-    box-shadow: 0 0 0 3px rgba(20, 39, 78, 0.12);
+.popup-card :deep(.v-field__input input::placeholder) {
+    color: #9aa3b8;
+    opacity: 1;
 }
 
-.pw {
-    position: relative;
+.popup-card :deep(.v-messages__message) {
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 500;
 }
 
-.pw input {
-    padding-right: 70px;
-}
-
-.toggle {
-    position: absolute;
-    top: 50%;
-    right: 6px;
-    transform: translateY(-50%);
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--navy);
-    font: inherit;
+/* Show / Hide sits inside the field; Generate one sits under it */
+.popup-card .toggle,
+.popup-card .link {
+    min-width: 0;
     font-size: 13px;
     font-weight: 600;
-    cursor: pointer;
+    letter-spacing: normal;
 }
 
-.toggle:hover {
-    background: #eef1f6;
+.popup-card .link {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 12px;
+    text-decoration: underline;
 }
 
 .hint-row {
@@ -988,27 +1001,27 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     margin-bottom: 0;
 }
 
-.link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--navy);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    text-decoration: underline;
-    cursor: pointer;
-}
-
 .popup-actions {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
 }
 
-.toggle:focus-visible,
-.link:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
+.popup-actions .v-btn {
+    font-weight: 600;
+    letter-spacing: normal;
+}
+
+.popup-actions .btn-cancel {
+    background: #fff;
+    color: var(--navy);
+    border-color: #cfd6e4;
+}
+
+/* keep the faded navy look of the old disabled button (Vuetify would turn it grey) */
+.popup-actions .btn-go.v-btn--disabled {
+    background: var(--navy);
+    color: #fff;
+    opacity: 0.45;
 }
 </style>

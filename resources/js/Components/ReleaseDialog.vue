@@ -204,55 +204,70 @@ defineExpose({ open, isOpen });
 
                 <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
 
-                <!-- Only when the voucher has no check number yet -->
-                <div v-if="needsCheck" class="fld">
-                    <label for="release-check">Check number</label>
-                    <input
-                        id="release-check"
-                        ref="checkInput"
-                        type="text"
-                        inputmode="numeric"
-                        maxlength="20"
-                        placeholder="ex. 7569"
-                        :value="form.check_number"
-                        :aria-invalid="form.errors.check_number ? 'true' : undefined"
-                        @input="onCheckInput"
-                    />
-                    <small v-if="form.errors.check_number" class="field-error">
-                        {{ form.errors.check_number }}
-                    </small>
-                </div>
+                <v-defaults-provider
+                    :defaults="{
+                        VTextField: {
+                            variant: 'outlined',
+                            density: 'compact',
+                            rounded: 'lg',
+                            color: '#14274e',
+                            hideDetails: 'auto',
+                        },
+                        VBtn: { color: '#14274e', variant: 'flat', rounded: 'lg' },
+                    }"
+                >
+                    <!-- Only when the voucher has no check number yet -->
+                    <div v-if="needsCheck" class="fld">
+                        <label for="release-check">Check number</label>
+                        <v-text-field
+                            id="release-check"
+                            ref="checkInput"
+                            :model-value="form.check_number"
+                            :error-messages="form.errors.check_number"
+                            inputmode="numeric"
+                            maxlength="20"
+                            placeholder="ex. 7569"
+                            aria-label="Check number"
+                            @input="onCheckInput"
+                        />
+                    </div>
 
-                <div class="fld">
-                    <label for="release-amount">Update amount (optional)</label>
-                    <div class="money-in">
-                        <span aria-hidden="true">&#8369;</span>
-                        <input
+                    <div class="fld">
+                        <label for="release-amount">Update amount (optional)</label>
+                        <v-text-field
                             id="release-amount"
                             ref="amountInput"
-                            type="text"
+                            :model-value="form.new_amount"
+                            :error-messages="form.errors.new_amount"
                             inputmode="decimal"
                             maxlength="18"
                             placeholder="0.00"
-                            :value="form.new_amount"
-                            :aria-invalid="form.errors.new_amount ? 'true' : undefined"
+                            aria-label="Update amount (optional)"
                             @input="onAmountInput"
-                        />
+                        >
+                            <template #prepend-inner>
+                                <span class="peso" aria-hidden="true">&#8369;</span>
+                            </template>
+                        </v-text-field>
+                        <small class="hint">
+                            Current amount: &#8369;{{ money(row.amount) }}. Leave empty to keep it.
+                        </small>
                     </div>
-                    <small class="hint">
-                        Current amount: &#8369;{{ money(row.amount) }}. Leave empty to keep it.
-                    </small>
-                    <small v-if="form.errors.new_amount" class="field-error">
-                        {{ form.errors.new_amount }}
-                    </small>
-                </div>
 
-                <div class="popup-actions">
-                    <button type="button" class="btn btn-light" @click="close">Cancel</button>
-                    <button type="submit" class="btn" :disabled="form.processing">
-                        {{ form.processing ? 'Releasing…' : 'Release' }}
-                    </button>
-                </div>
+                    <div class="popup-actions">
+                        <v-btn
+                            class="btn-cancel text-none"
+                            type="button"
+                            variant="outlined"
+                            @click="close"
+                        >
+                            Cancel
+                        </v-btn>
+                        <v-btn class="btn-go text-none" type="submit" :disabled="form.processing">
+                            {{ form.processing ? 'Releasing…' : 'Release' }}
+                        </v-btn>
+                    </div>
+                </v-defaults-provider>
             </form>
         </v-card>
     </v-dialog>
@@ -329,44 +344,32 @@ defineExpose({ open, isOpen });
     font-weight: 600;
 }
 
-.fld input {
-    width: 100%;
-    padding: 10px 12px;
-    border: 1px solid #cfd6e4;
-    border-radius: 8px;
+/* ----- v-text-field (same look as ExportReportDialog.vue) ----- */
+.popup-card :deep(.v-field) {
     background: #fff;
     color: var(--ink);
-    font: inherit;
+    font-size: 14px;
+}
+
+.popup-card :deep(.v-field__input) {
     font-variant-numeric: tabular-nums;
 }
 
-.fld input:focus {
-    outline: none;
-    border-color: var(--navy);
-    box-shadow: 0 0 0 3px rgba(212, 165, 58, 0.35);
+.popup-card :deep(.v-field__input input::placeholder) {
+    color: #9aa3b8;
+    opacity: 1;
 }
 
-.fld input[aria-invalid='true'] {
-    border-color: var(--danger);
+.popup-card :deep(.v-messages__message) {
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 500;
 }
 
 /* the peso sign sits inside the input box, like the amount field of the voucher form */
-.money-in {
-    position: relative;
-}
-
-.money-in span {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
+.peso {
     color: var(--muted);
     font-weight: 600;
-    pointer-events: none;
-}
-
-.money-in input {
-    padding-left: 28px;
 }
 
 .hint {
@@ -375,14 +378,6 @@ defineExpose({ open, isOpen });
     color: var(--muted);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-}
-
-.field-error {
-    display: block;
-    margin-top: 4px;
-    color: var(--danger);
-    font-size: 12px;
-    font-weight: 500;
 }
 
 /* ----- Footer ----- */
@@ -394,56 +389,27 @@ defineExpose({ open, isOpen });
     margin-top: 18px;
 }
 
-.btn {
-    padding: 9px 16px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--navy);
-    color: #fff;
-    font: inherit;
+.popup-actions .v-btn {
     font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.15s ease, transform 0.1s ease;
+    letter-spacing: normal;
 }
 
-.btn:hover:not(:disabled) {
-    background: #1f3a73;
-}
-
-.btn:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-.btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.btn-light {
+.popup-actions .btn-cancel {
     background: #fff;
     color: var(--navy);
-    border: 1px solid #cfd6e4;
+    border-color: #cfd6e4;
 }
 
-.btn-light:hover:not(:disabled) {
-    background: #f3f5fa;
-}
-
-.btn:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
+/* keep the faded navy look of the old disabled button (Vuetify would turn it grey) */
+.popup-actions .btn-go.v-btn--disabled {
+    background: var(--navy);
+    color: #fff;
+    opacity: 0.5;
 }
 
 @media (max-width: 640px) {
     .popup-card {
         padding: 18px;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .btn {
-        transition: none;
     }
 }
 </style>
