@@ -39,6 +39,17 @@ const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey =
 // "Cancel voucher" under the action button: Processing and To Be Advise only
 const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
 
+// A row can only be cancelled when it has a check number (null, '' and only spaces count as empty)
+const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
+
+const CANCEL_BLOCKED_TEXT = "You can't cancel this row because it does not have a check number.";
+
+// The button is disabled for a row without a check number, but this also guards the click itself
+function onCancel(row) {
+    if (!hasCheck(row)) return;
+    emit('cancel', row);
+}
+
 const money = (n) =>
     Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -212,17 +223,36 @@ const info = computed(() => {
                         {{ busyId === item.id ? 'Saving…' : action.label }}
                     </v-btn>
 
-                    <v-btn
+                    <!--
+                        A disabled button gets no mouse events, so the tooltip activator is the
+                        wrapper <span>. The tooltip is switched off when the row has a check number.
+                    -->
+                    <v-tooltip
                         v-if="canCancel"
-                        class="text-none"
-                        color="primary"
-                        variant="outlined"
-                        rounded="lg"
-                        :disabled="busyId !== null"
-                        @click="emit('cancel', item)"
+                        location="top"
+                        :disabled="hasCheck(item)"
+                        :text="CANCEL_BLOCKED_TEXT"
                     >
-                        Cancel voucher
-                    </v-btn>
+                        <template #activator="{ props: tip }">
+                            <span
+                                v-bind="tip"
+                                class="cancel-wrap"
+                                :class="{ blocked: !hasCheck(item) }"
+                            >
+                                <v-btn
+                                    class="text-none"
+                                    color="primary"
+                                    variant="outlined"
+                                    rounded="lg"
+                                    block
+                                    :disabled="busyId !== null || !hasCheck(item)"
+                                    @click="onCancel(item)"
+                                >
+                                    Cancel voucher
+                                </v-btn>
+                            </span>
+                        </template>
+                    </v-tooltip>
                 </div>
 
                 <v-chip v-else color="success" variant="tonal" size="small">Released</v-chip>
@@ -375,6 +405,15 @@ const info = computed(() => {
     align-items: stretch;
     gap: 8px;
     min-width: 140px;
+}
+
+/* wrapper that carries the tooltip (a disabled button gets no mouse events itself) */
+.cancel-wrap {
+    display: block;
+}
+
+.cancel-wrap.blocked {
+    cursor: not-allowed;
 }
 
 /* ----- Cancelled rows: small red chip instead of the value ----- */

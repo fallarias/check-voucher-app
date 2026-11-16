@@ -296,7 +296,10 @@ class VoucherController extends Controller
 
     /**
      * Cancels a Processing / To Be Advise voucher ("Cancel voucher" button + dialog).
-     *   check_number  optional. Empty  -> the old row is only marked is_cancelled = true.
+     * The voucher must already have a check number; without one the cancel is refused
+     * and nothing is changed.
+     *   check_number  optional (this is the NEW check number for a replacement voucher).
+     *                 Empty  -> the old row is only marked is_cancelled = true.
      *                 Filled -> the old row is marked is_cancelled = true AND a new row is created
      *                 that copies every field of the old row (same dv_number, status, document,
      *                 office, ...) except check_number, which is the number typed.
@@ -327,6 +330,14 @@ class VoucherController extends Controller
                 || ! in_array($old->status, self::CANCELLABLE_STATUSES, true)
             ) {
                 return null;
+            }
+
+            // A voucher without a check number cannot be cancelled (null, '' and only spaces are empty).
+            // Thrown before anything is written, so the database stays exactly as it was.
+            if (trim((string) $old->check_number) === '') {
+                throw ValidationException::withMessages([
+                    'voucher' => "You can't cancel this row because it does not have a check number.",
+                ]);
             }
 
             // Same rule as everywhere else: a check number can only be used once (any voucher, any status)
