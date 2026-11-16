@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Vouchers;
 use App\Support\Names;
 use Carbon\Carbon;
+use Closure;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -49,7 +50,13 @@ class PageController extends Controller
             ->get();
 
         foreach ($vouchers as $v) {
-            $groups[$v->status][] = [
+            $cancelled = (bool) $v->is_cancelled;
+
+            // Cancelled vouchers always go to the "Released and Cancelled" list (key 'release'),
+            // whatever status they were cancelled in. They never show in the other lists.
+            $key = $cancelled ? 'release' : $v->status;
+
+            $groups[$key][] = [
                 'id'            => $v->id,
                 'id_number'     => $v->id_number,
                 'submitted_by' =>  $v->submitted_by,   // was $this->nameCase(...)
@@ -65,6 +72,8 @@ class PageController extends Controller
                 'dv_number'     => $v->dv_number,
                 // the release dialog asks for a check number only when this is empty
                 'check_number'  => $v->check_number,
+                // display only: the page shows "Cancelled" in most columns of a cancelled row
+                'is_cancelled'  => $cancelled,
             ];
         }
 
@@ -85,14 +94,22 @@ class PageController extends Controller
         ]);
     }
 
+    /** where() closure: only vouchers that are not cancelled (is_cancelled = 0 or NULL). */
+    private function notCancelled(): Closure
+    {
+        return fn ($q) => $q->where('is_cancelled', 0)->orWhereNull('is_cancelled');
+    }
+
     /**
      * Vouchers that can still get a check number: Processing or To Be Advise, no check number yet.
+     * Cancelled vouchers are left out.
      * The dialog groups them by document type / fund name in the browser.
      */
     private function checkables(): array
     {
         return Vouchers::with(['document:id,name', 'fund:id,name'])
             ->whereIn('status', ['received', 'to be advise'])
+            ->where($this->notCancelled())
             ->where(function ($q) {
                 $q->whereNull('check_number')->orWhere('check_number', '');
             })
@@ -113,7 +130,7 @@ class PageController extends Controller
     }
 
     /**
-     * Vouchers whose amount can be changed: Processing or To Be Advise.
+     * Vouchers whose amount can be changed: Processing or To Be Advise (cancelled ones are left out).
      * `amount` is what the tables show now (new_amount if set, else the original);
      * `original` is the untouched amount column.
      */
@@ -121,6 +138,7 @@ class PageController extends Controller
     {
         return Vouchers::with(['document:id,name', 'fund:id,name'])
             ->whereIn('status', ['received', 'to be advise'])
+            ->where($this->notCancelled())
             ->orderBy('dv_number')
             ->get()
             ->map(fn (Vouchers $v) => [
@@ -164,9 +182,10 @@ class PageController extends Controller
     }
 
     public function admin_voucher_logs_display(Request $request){
-        // Counts and peso totals, one row per status
+        // Counts and peso totals, one row per status (cancelled vouchers are not counted)
         $stats = Vouchers::query()
             ->whereIn('status', array_keys(self::STAGES))
+            ->where($this->notCancelled())
             ->groupBy('status')
             ->selectRaw('status, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total')
             ->get()

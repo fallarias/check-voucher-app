@@ -5,10 +5,12 @@ import VoucherPanel from '@/Components/VoucherPanel.vue';
 import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 import AmountDialog from '@/Components/AmountDialog.vue';
 import ReleaseDialog from '@/Components/ReleaseDialog.vue';
+import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 
 // Props from EmployeeVoucherController@index:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
+//           the `release` list also holds the cancelled vouchers (row.is_cancelled = true)
 //   today:  string  (already formatted, Asia/Manila)
 //   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 //   amountables: lazy prop, only present after the "Amount" dialog asks for it
@@ -26,7 +28,7 @@ const tabs = [
     { key: 'waiting', slug: 'waiting', label: 'Waiting', hint: 'Submitted, not yet received', tone: 'var(--waiting)', empty: 'New submissions from the voucher form will show up here.' },
     { key: 'received', slug: 'received', label: 'Processing', hint: 'Received, being processed', tone: 'var(--received)', empty: 'Vouchers you receive will move here until they are completed.' },
     { key: 'to be advise', slug: 'advise', label: 'To Be Advise', hint: 'Being Advise', tone: 'var(--advise)', empty: 'Vouchers will move here until they are up for released.' },
-    { key: 'release', slug: 'release', label: 'Released', hint: 'Released and notified', tone: 'var(--release)', empty: 'Released vouchers will be kept here as a record.' },
+    { key: 'release', slug: 'release', label: 'Released and Cancelled', hint: 'Released, notified or cancelled', tone: 'var(--release)', empty: 'Released and cancelled vouchers will be kept here as a record.' },
 ];
 
 const PER_PAGE_OPTIONS = [10, 20, 50, 100, 200, 500];
@@ -91,18 +93,23 @@ const textCache = new WeakMap();
 const searchText = (row) => {
     let text = textCache.get(row);
     if (text === undefined) {
-        text = [
-            row.particulars,
-            row.document_type,
-            row.office_name,
-            money(row.amount),
-            row.payee_name,
-            row.date_check,
-            row.dv_number,
-            row.payee_email,
-        ]
-            .join(' ')
-            .toLowerCase();
+        // A cancelled row only shows its check number, document type and office (everything else
+        // reads "Cancelled"), so only those can be searched, plus the word "cancelled".
+        const parts = row.is_cancelled
+            ? [row.check_number, row.document_type, row.office_name, 'cancelled']
+            : [
+                  row.particulars,
+                  row.document_type,
+                  row.office_name,
+                  money(row.amount),
+                  row.payee_name,
+                  row.date_check,
+                  row.dv_number,
+                  row.payee_email,
+                  row.check_number,
+              ];
+
+        text = parts.join(' ').toLowerCase();
         textCache.set(row, text);
     }
     return text;
@@ -121,7 +128,7 @@ const matches = computed(() =>
     ),
 );
 
-/* ----- Receive / advise (release has its own dialog below) ----- */
+/* ----- Receive / advise (release and cancel have their own dialogs below) ----- */
 const processing = ref(null);
 const notice = ref('');
 let noticeTimer;
@@ -174,6 +181,13 @@ function openReleaseDialog(row) {
     releaseDialog.value?.open(row);
 }
 
+/* ----- Cancel dialog ("Cancel voucher" button of the Processing and To Be Advise tabs) ----- */
+const cancelDialog = ref(null);
+
+function openCancelDialog(row) {
+    cancelDialog.value?.open(row);
+}
+
 /* ----- Excel export dialog ("Export Excel" button of the Released tab) ----- */
 const exportDialog = ref(null);
 
@@ -196,6 +210,7 @@ function refresh() {
         checkDialog.value?.isOpen ||
         amountDialog.value?.isOpen ||
         releaseDialog.value?.isOpen ||
+        cancelDialog.value?.isOpen ||
         exportDialog.value?.isOpen
     ) {
         return;
@@ -345,6 +360,7 @@ onBeforeUnmount(() => {
                 :busy-id="processing"
                 @act="act"
                 @release="openReleaseDialog"
+                @cancel="openCancelDialog"
                 @add-check="openCheckDialog"
                 @add-amount="openAmountDialog"
                 @export="openExportDialog"
@@ -358,6 +374,9 @@ onBeforeUnmount(() => {
 
             <!-- v-dialog; opened from the "Release Voucher" button -->
             <ReleaseDialog ref="releaseDialog" />
+
+            <!-- v-dialog; opened from the "Cancel voucher" button -->
+            <CancelVoucherDialog ref="cancelDialog" />
 
             <!-- v-dialog; opened from the "Export Excel" button of the Released tab -->
             <ExportReportDialog ref="exportDialog" :doc-types="docTypes" />

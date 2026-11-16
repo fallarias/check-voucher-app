@@ -24,6 +24,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/vouchers/{voucher}/status',  'updateStatus')  ->name('vouchers.status');
         Route::post('/vouchers/check-numbers',     'saveCheckNumbers')->name('vouchers.check_numbers');
         Route::post('/vouchers/amounts',           'saveNewAmounts')->name('vouchers.amounts');
+        Route::post('/vouchers/{voucher}/cancel',  'cancel')        ->name('vouchers.cancel');
     });
 
     // ── Report of Checks Issued (Excel) ──────────────────────────────────────

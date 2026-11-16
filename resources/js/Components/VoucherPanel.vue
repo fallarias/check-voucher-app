@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'release', 'add-check', 'add-amount', 'export']);
+const emit = defineEmits(['update:page', 'act', 'release', 'cancel', 'add-check', 'add-amount', 'export']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -35,6 +35,9 @@ function onAction(row) {
 
 // "Add Check Number" and "Amount" only on Processing and To Be Advise
 const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
+
+// "Cancel voucher" under the action button: Processing and To Be Advise only
+const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
 
 const money = (n) =>
     Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -132,6 +135,11 @@ const info = computed(() => {
             </div>
         </div>
 
+        <!--
+            A cancelled row (only in the "Released and Cancelled" tab) shows a red "Cancelled" chip in
+            every column except #, Check number (not a column of this table), Document type and Office.
+            Display only: the row data itself is not changed.
+        -->
         <v-data-table
             class="vtable"
             :headers="headers"
@@ -144,26 +152,79 @@ const info = computed(() => {
             hover
             @update:page="emit('update:page', $event)"
         >
+            <template #item.dv_number="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.dv_number }}</template>
+            </template>
+
+            <template #item.date_check="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.date_check }}</template>
+            </template>
+
+            <template #item.particulars="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.particulars }}</template>
+            </template>
+
             <template #item.amount="{ item }">
-                <span class="amount">&#8369;{{ money(item.amount) }}</span>
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <span v-else class="amount">&#8369;{{ money(item.amount) }}</span>
+            </template>
+
+            <template #item.payee_name="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.payee_name }}</template>
             </template>
 
             <template #item.payee_email="{ item }">
-                <span class="soft">{{ item.payee_email }}</span>
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <span v-else class="soft">{{ item.payee_email }}</span>
             </template>
 
             <template #item.actions="{ item }">
-                <v-btn
-                    v-if="action"
-                    class="text-none"
-                    color="primary"
-                    variant="flat"
-                    rounded="lg"
-                    :disabled="busyId !== null"
-                    @click="onAction(item)"
-                >
-                    {{ busyId === item.id ? 'Saving…' : action.label }}
-                </v-btn>
+                <!-- cancelled row: no buttons, only the chip -->
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+
+                <div v-else-if="action" class="act">
+                    <v-btn
+                        class="text-none"
+                        color="primary"
+                        variant="flat"
+                        rounded="lg"
+                        :disabled="busyId !== null"
+                        @click="onAction(item)"
+                    >
+                        {{ busyId === item.id ? 'Saving…' : action.label }}
+                    </v-btn>
+
+                    <v-btn
+                        v-if="canCancel"
+                        class="text-none"
+                        color="primary"
+                        variant="outlined"
+                        rounded="lg"
+                        :disabled="busyId !== null"
+                        @click="emit('cancel', item)"
+                    >
+                        Cancel voucher
+                    </v-btn>
+                </div>
+
                 <v-chip v-else color="success" variant="tonal" size="small">Released</v-chip>
             </template>
 
@@ -305,6 +366,20 @@ const info = computed(() => {
     white-space: nowrap;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+}
+
+/* ----- Action column: the action button with "Cancel voucher" under it ----- */
+.act {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 140px;
+}
+
+/* ----- Cancelled rows: small red chip instead of the value ----- */
+.cancelled-chip {
+    font-weight: 600;
 }
 
 /* ----- Empty states ----- */

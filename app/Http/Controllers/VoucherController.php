@@ -10,6 +10,7 @@ use App\Models\Fund;
 use App\Models\Vouchers;
 use App\Support\Names;
 use App\Support\SecurityLogger;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Support\Facades\DB;
@@ -126,9 +127,7 @@ class VoucherController extends Controller
         if ($unique) {
             $marks    = implode(',', array_fill(0, count($unique), '?'));
             $existing = Vouchers::whereRaw("TRIM(dv_number) IN ({$marks})", $unique)
-                ->where(function ($q) {
-                    $q->where('is_cancelled', 0)->orWhereNull('is_cancelled');
-                })
+                ->where($this->notCancelled())
                 ->pluck('dv_number')
                 ->map(fn ($n) => mb_strtolower(trim((string) $n)))
                 ->all();
@@ -155,6 +154,12 @@ class VoucherController extends Controller
         }
     }
 
+    /** where() closure: only vouchers that are not cancelled (is_cancelled = 0 or NULL). */
+    private function notCancelled(): Closure
+    {
+        return fn ($q) => $q->where('is_cancelled', 0)->orWhereNull('is_cancelled');
+    }
+
     /**
      * Button pressed => the status the voucher must be in now, and the one it moves to.
      * Checking the current status stops a stale tab (or a double click) from
@@ -168,6 +173,9 @@ class VoucherController extends Controller
 
     /** Vouchers in these statuses can get a check number (Processing + To Be Advise). */
     private const CHECKABLE_STATUSES = ['received', 'to be advise'];
+
+    /** Vouchers in these statuses can be cancelled (Processing + To Be Advise). */
+    private const CANCELLABLE_STATUSES = ['received', 'to be advise'];
 
     /**
      * Moves a voucher one step. For "release" the dialog can also send:
@@ -209,7 +217,8 @@ class VoucherController extends Controller
             // Lock the row so two people can't move the same voucher at once
             $fresh = Vouchers::whereKey($voucher->id)->lockForUpdate()->first();
 
-            if (! $fresh || $fresh->status !== $step['from']) {
+            // A cancelled voucher can never move on (a stale tab could still show its button)
+            if (! $fresh || $fresh->is_cancelled || $fresh->status !== $step['from']) {
                 return null;
             }
 
@@ -286,6 +295,88 @@ class VoucherController extends Controller
     }
 
     /**
+     * Cancels a Processing / To Be Advise voucher ("Cancel voucher" button + dialog).
+     *   check_number  optional. Empty  -> the old row is only marked is_cancelled = true.
+     *                 Filled -> the old row is marked is_cancelled = true AND a new row is created
+     *                 that copies every field of the old row (same dv_number, status, document,
+     *                 office, ...) except check_number, which is the number typed.
+     *
+     * Everything runs in one transaction: the old-row update and the new-row insert are saved
+     * together or not at all. Only is_cancelled changes on the old row; its data stays as it was.
+     */
+    public function cancel(Request $request, Vouchers $voucher)
+    {
+        $request->merge(['check_number' => trim((string) $request->input('check_number', ''))]);
+
+        $data = $request->validate([
+            'check_number' => ['nullable', 'string', 'regex:/^[0-9]{1,20}$/'],
+        ], [
+            'check_number.regex' => 'Digits only, up to 20 characters.',
+        ]);
+
+        $newCheck = trim((string) ($data['check_number'] ?? ''));
+        $userId   = $request->user()->id;
+
+        $done = DB::transaction(function () use ($voucher, $newCheck, $userId) {
+            // Lock the row so two people can't cancel / move the same voucher at once
+            $old = Vouchers::whereKey($voucher->id)->lockForUpdate()->first();
+
+            if (
+                ! $old
+                || $old->is_cancelled
+                || ! in_array($old->status, self::CANCELLABLE_STATUSES, true)
+            ) {
+                return null;
+            }
+
+            // Same rule as everywhere else: a check number can only be used once (any voucher, any status)
+            if ($newCheck !== '' && Vouchers::where('check_number', $newCheck)->exists()) {
+                throw ValidationException::withMessages([
+                    'check_number' => "Check number {$newCheck} is already used.",
+                ]);
+            }
+
+            $old->update(['is_cancelled' => true]);
+
+            $new = null;
+
+            if ($newCheck !== '') {
+                // replicate() copies every column except id, created_at and updated_at
+                $new = $old->replicate();
+                $new->is_cancelled = false;
+                $new->check_number = $newCheck;
+                $new->save();
+            }
+
+            AuditLogs::cancelled($old->id, $userId, $new ? $newCheck : null);
+
+            SecurityLogger::record(
+                $userId,
+                'voucher_cancel',
+                $old->id,
+                $new
+                    ? "Cancelled voucher #{$old->id} ({$old->dv_number}); created replacement voucher #{$new->id} with check number {$newCheck}."
+                    : "Cancelled voucher #{$old->id} ({$old->dv_number}).",
+                [
+                    'is_cancelled'   => ['from' => false, 'to' => true],
+                    'new_voucher_id' => $new?->id,
+                    'new_check'      => $new ? $newCheck : null,
+                ]
+            );
+
+            return ['old' => $old, 'new' => $new];
+        });
+
+        if (! $done) {
+            return back()->withErrors([
+                'voucher' => 'This voucher can no longer be cancelled (it was moved or cancelled by someone else). The list has been refreshed.',
+            ]);
+        }
+
+        return redirect()->route('display.employee_homepage');
+    }
+
+    /**
      * Saves check numbers typed in the "Add Check Number" dialog.
      * Payload: checks = { "<voucher id>": "<check number>", ... }
      *
@@ -321,8 +412,10 @@ class VoucherController extends Controller
                 ->get(['id', 'check_number'])
                 ->groupBy(fn ($v) => (string) $v->check_number);
 
-            // DV numbers used by more than one voucher (dv_number is not unique in the table)
+            // DV numbers used by more than one voucher (dv_number is not unique in the table).
+            // Cancelled rows are not counted: a cancelled voucher and its replacement share a DV number on purpose.
             $duplicatedDvs = Vouchers::whereIn('dv_number', $vouchers->pluck('dv_number')->unique()->values()->all())
+                ->where($this->notCancelled())
                 ->select('dv_number')
                 ->groupBy('dv_number')
                 ->havingRaw('COUNT(*) > 1')
@@ -335,9 +428,10 @@ class VoucherController extends Controller
                 $key     = "checks.{$id}";
                 $voucher = $vouchers->get($id);
 
-                // Never overwrite, and only Processing / To Be Advise vouchers
+                // Never overwrite, and only Processing / To Be Advise vouchers that are not cancelled
                 if (
                     ! $voucher
+                    || $voucher->is_cancelled
                     || ! in_array($voucher->status, self::CHECKABLE_STATUSES, true)
                     || trim((string) $voucher->check_number) !== ''
                 ) {
@@ -430,8 +524,12 @@ class VoucherController extends Controller
             foreach ($amounts as $id => $value) {
                 $voucher = $vouchers->get($id);
 
-                // Only Processing / To Be Advise vouchers
-                if (! $voucher || ! in_array($voucher->status, self::AMOUNT_STATUSES, true)) {
+                // Only Processing / To Be Advise vouchers that are not cancelled
+                if (
+                    ! $voucher
+                    || $voucher->is_cancelled
+                    || ! in_array($voucher->status, self::AMOUNT_STATUSES, true)
+                ) {
                     $errors["amounts.{$id}"] = 'This voucher is no longer available. Please reopen the dialog.';
                 }
             }
