@@ -3,18 +3,18 @@ import { computed, ref } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import Swal from 'sweetalert2';
 
-// Opened from EmployeeHomePage.vue with open(), from the Excel button of the Released tab.
+// Opened from EmployeeHomePage.vue with open(), from the Excel button of the Released and Cancelled tab.
 //   docTypes: { name, count, min_check, max_check, min_date, max_date }[]
-//                       every document type with its number of Released vouchers and the first / last
-//                       Released check number and check date. They give the placeholders and hints, and
-//                       they are also the limits: From / To cannot be below the first or above the last
-//                       value of the selected type (no limit when the type has none).
+//                       every document type with its number of exportable (Released or Cancelled) vouchers
+//                       and the first / last check number and check date of those vouchers. They give the
+//                       placeholders and hints, and they are also the limits: From / To cannot be below the
+//                       first or above the last value of the selected type (no limit when the type has none).
 //                       (from PageController), shown like "GENERAL (90)". No fund names here:
 //                       the fund name is free text typed by the user, never a list.
 //
 // Range: pick "Date Check" (From/To dates, filters date_check) or "Check Number"
-// (digits only, compared as numbers, both ends included). Only Released vouchers of the
-// selected document type are exported; anything else inside the range is skipped.
+// (digits only, compared as numbers, both ends included). Released vouchers and cancelled vouchers
+// (any status) of the selected document type are exported; anything else inside the range is skipped.
 //
 // Export button  -> GET reports.checks_issued.check (validates + counts, writes nothing)
 //                -> when it passes, a normal browser download of reports.checks_issued.download
@@ -39,7 +39,7 @@ const form = useForm({
     check_to: '',
 });
 
-// Guides only: the first and last Released check number / check date of the selected document type.
+// Guides only: the first and last check number / check date of the selected document type.
 // They are never put in an input, and they play no part in validation or in the export.
 const selectedType = computed(() => props.docTypes.find((d) => d.name === form.document_type) ?? null);
 
@@ -193,7 +193,7 @@ function open() {
     isOpen.value = true;
     show.value = true;
 
-    // fresh counts: vouchers may have been released since the page was loaded
+    // fresh counts: vouchers may have been released or cancelled since the page was loaded
     router.reload({ only: ['docTypes'], preserveScroll: true, preserveState: true });
 }
 
@@ -235,7 +235,7 @@ defineExpose({ open, isOpen });
                         <v-icon icon="mdi-file-excel" size="22" class="title-icon" />
                         Export to Excel
                     </h3>
-                    <p>Report of Checks Issued. Only Released vouchers are exported.</p>
+                    <p>Report of Checks Issued. Released and Cancelled vouchers are exported.</p>
                 </div>
 
                 <div class="fld">

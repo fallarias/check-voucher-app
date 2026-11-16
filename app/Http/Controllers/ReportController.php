@@ -7,6 +7,7 @@ use App\Models\Vouchers;
 use App\Support\ChecksIssuedReport;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -15,24 +16,33 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
 
 /**
- * Report of Checks Issued (Excel) for the Released tab.
+ * Report of Checks Issued (Excel) for the Released and Cancelled tab.
  *
  *   check     validates the dialog and counts the matching records. Nothing is
  *             written or downloaded; the dialog starts the download when it passes.
  *   download  validates again, builds the .xlsx, writes the security log entry
  *             and sends the file.
  *
- * Only vouchers with status "release" AND the selected document type are exported.
- * Vouchers inside the range that have another document type (or another status)
- * are skipped silently; they are not an error.
+ * Exported: vouchers with status "release" OR is_cancelled = true (a cancelled voucher
+ * can have any status), of the selected document type, inside the chosen range.
+ * A cancelled voucher must match the same filters as a released one. In the file its
+ * DV No., Payee, Nature of Payment and Amount read "Cancelled" and it adds nothing to
+ * the page total (see ChecksIssuedReport).
  *
  * The range is either a Date Check range (range_by = date, filters date_check) or a
- * Check Number range (range_by = check, numeric, both ends included).
+ * Check Number range (range_by = check, numeric, both ends included). A cancelled voucher
+ * without a numeric check number never matches a Check Number range.
  */
 class ReportController extends Controller
 {
-    /** The only status that is exported (shown as "Released" on the page). */
+    /** The status that is exported (shown as "Released" on the page). Cancelled vouchers are added on top. */
     private const EXPORT_STATUS = 'release';
+
+    /** where() closure: released vouchers, or cancelled vouchers in any status. */
+    private function exportable(): Closure
+    {
+        return fn ($q) => $q->where('status', self::EXPORT_STATUS)->orWhere('is_cancelled', 1);
+    }
 
     public function check(Request $request)
     {
@@ -74,6 +84,7 @@ class ReportController extends Controller
                     'from'          => $r['from'],     // a date (Y-m-d) or a check number, as typed
                     'to'            => $r['to'],
                     'records'       => count($r['records']),
+                    'cancelled'     => count(array_filter($r['records'], fn ($rec) => ! empty($rec['cancelled']))),
                     'exported_by'   => $request->user()->name,
                     'exported_at'   => now('Asia/Manila')->toDateTimeString(),
                 ]
@@ -99,15 +110,15 @@ class ReportController extends Controller
     }
 
     /**
-     * From / To cannot be below the first or above the last Released value of the selected
-     * document type (check dates, or check numbers compared as numbers). A document type
-     * with no Released vouchers (no first / last value) has no limit; the normal
-     * "no records" message handles it. Errors use the field names of the dialog.
+     * From / To cannot be below the first or above the last exportable value (Released or
+     * Cancelled) of the selected document type (check dates, or check numbers compared as
+     * numbers). A document type with no exportable vouchers (no first / last value) has no
+     * limit; the normal "no records" message handles it. Errors use the field names of the dialog.
      */
-    private function assertInsideReleasedRange(string $by, array $data, $documentId): void
+    private function assertInsideExportRange(string $by, array $data, $documentId): void
     {
         $limits = Vouchers::query()
-            ->where('status', self::EXPORT_STATUS)
+            ->where($this->exportable())
             ->where('document_id', $documentId)
             ->selectRaw("MIN(DATE(date_check)) AS min_date,
                 MAX(DATE(date_check)) AS max_date,
@@ -155,7 +166,7 @@ class ReportController extends Controller
     }
 
     /**
-     * Validates the request and loads the released vouchers that match it.
+     * Validates the request and loads the released and cancelled vouchers that match it.
      *
      * @return array<string, mixed>
      */
@@ -212,12 +223,12 @@ class ReportController extends Controller
 
         $documentId = Documents::where('name', $data['document_type'])->value('id');
 
-        $this->assertInsideReleasedRange($by, $data, $documentId);
+        $this->assertInsideExportRange($by, $data, $documentId);
 
-        // Skip rule (both modes): only vouchers that are Released AND of the selected document type.
-        // Anything else inside the range is left out without an error.
+        // Rule (both modes): Released vouchers AND cancelled vouchers (any status), of the selected
+        // document type, inside the range. Anything else inside the range is left out without an error.
         $query = Vouchers::query()
-            ->where('status', self::EXPORT_STATUS)
+            ->where($this->exportable())
             ->where('document_id', $documentId);
 
         if ($by === 'date') {
@@ -227,7 +238,7 @@ class ReportController extends Controller
                 ->orderByRaw('CAST(check_number AS UNSIGNED)')
                 ->orderBy('check_number');
         } else {
-            // numeric range, both ends included; non-numeric check numbers never match
+            // numeric range, both ends included; non-numeric or empty check numbers never match
             $query->whereRaw("check_number REGEXP '^[0-9]+$'")
                 ->whereRaw('CAST(check_number AS UNSIGNED) BETWEEN ? AND ?', [$data['check_from'], $data['check_to']])
                 ->orderByRaw('CAST(check_number AS UNSIGNED)')
@@ -240,8 +251,8 @@ class ReportController extends Controller
         if ($vouchers->isEmpty()) {
             throw ValidationException::withMessages([
                 'range' => $by === 'date'
-                    ? 'No released vouchers match this document type and date range.'
-                    : 'No released vouchers match this document type and check number range.',
+                    ? 'No released or cancelled vouchers match this document type and date range.'
+                    : 'No released or cancelled vouchers match this document type and check number range.',
             ]);
         }
 
@@ -253,6 +264,7 @@ class ReportController extends Controller
             'nature'    => (string) $v->particulars,
             // the same amount the Released tab shows: new_amount if set, otherwise the original
             'amount'    => (float) ($v->new_amount ?? $v->amount),
+            // a cancelled row keeps its real data here; the report writes "Cancelled" instead
             'cancelled' => (bool) $v->is_cancelled,
         ])->all();
 

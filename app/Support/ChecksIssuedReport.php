@@ -25,7 +25,9 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  *   payee      string
  *   nature     string           nature of payment (the voucher's particulars)
  *   amount     float            new_amount if set, otherwise amount
- *   cancelled  bool             writes "Cancelled" in the DV No. column, adds nothing to the total
+ *   cancelled  bool             the DV No., Payee, Nature of Payment and Amount columns read
+ *                               "Cancelled"; Date and Check No. keep their real values;
+ *                               a cancelled row adds nothing to the page total
  */
 class ChecksIssuedReport
 {
@@ -35,6 +37,9 @@ class ChecksIssuedReport
     public const FIRST_DATA_ROW = 10;
     public const DATA_ROWS      = 21; // rows 10-30 of every page
     public const TOTAL_ROW      = 31;
+
+    /** Text written in the 4 columns of a cancelled row. */
+    private const CANCELLED_TEXT = 'Cancelled';
 
     /**
      * Print scale in percent, landscape. The template is about 10-12 inches wide at 100%
@@ -142,7 +147,7 @@ class ChecksIssuedReport
 
         foreach ($records as $rec) {
             if (! empty($rec['cancelled'])) {
-                continue; // a cancelled row has no payee or nature of payment
+                continue; // a cancelled row only shows the word "Cancelled" in these columns
             }
 
             foreach (['payee', 'nature'] as $key) {
@@ -370,8 +375,11 @@ class ChecksIssuedReport
             $ws->getCell('B' . $row)->setValueExplicit((string) $rec['check_no'], DataType::TYPE_STRING);
 
             if ($cancelled) {
-                $ws->getCell('C' . $row)->setValueExplicit('Cancelled', DataType::TYPE_STRING);
-                continue; // payee, nature of payment and amount stay empty
+                // DV No., Payee, Nature of Payment and Amount read "Cancelled" (text only, not summed)
+                foreach (['C', 'D', 'E', 'G'] as $col) {
+                    $ws->getCell($col . $row)->setValueExplicit(self::CANCELLED_TEXT, DataType::TYPE_STRING);
+                }
+                continue;
             }
 
             $ws->getCell('C' . $row)->setValueExplicit((string) $rec['dv_number'], DataType::TYPE_STRING);

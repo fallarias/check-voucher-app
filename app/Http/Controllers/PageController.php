@@ -81,8 +81,8 @@ class PageController extends Controller
             'groups' => $groups,
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
 
-            // options of the Document type dropdown in the Excel export dialog (Released tab):
-            // every document type with the number of its Released vouchers, e.g. "GENERAL (90)"
+            // options of the Document type dropdown in the Excel export dialog (Released and Cancelled tab):
+            // every document type with the number of its exportable (Released or Cancelled) vouchers, e.g. "GENERAL (90)"
             'docTypes' => $this->releasedDocTypeCounts(),
 
             // Only built when the page asks for it (router.reload({ only: ['checkables'] })),
@@ -268,7 +268,8 @@ class PageController extends Controller
     private const STATUSES = ['waiting', 'received', 'to be advise', 'release'];
 
     /**
-     * Document types for the Excel export dialog. Per type, Released vouchers only:
+     * Document types for the Excel export dialog. Per type, exportable vouchers only
+     * (status "release", plus cancelled vouchers in any status, the same rule as ReportController):
      * the count, the lowest / highest check number (compared as numbers, the same CAST the
      * export uses) and the earliest / latest check date. Done in one grouped query; nothing
      * is loaded per voucher. A value is null when the type has none.
@@ -277,7 +278,7 @@ class PageController extends Controller
      */
     private function releasedDocTypeCounts()
     {
-        $stats = Vouchers::where('status', 'release')
+        $stats = Vouchers::where(fn ($q) => $q->where('status', 'release')->orWhere('is_cancelled', 1))
             ->selectRaw("document_id,
                 COUNT(*) AS total,
                 MIN(CASE WHEN check_number REGEXP '^[0-9]+$' THEN CAST(check_number AS UNSIGNED) END) AS min_check,
