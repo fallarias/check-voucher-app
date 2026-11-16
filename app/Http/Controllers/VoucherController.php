@@ -126,6 +126,9 @@ class VoucherController extends Controller
         if ($unique) {
             $marks    = implode(',', array_fill(0, count($unique), '?'));
             $existing = Vouchers::whereRaw("TRIM(dv_number) IN ({$marks})", $unique)
+                ->where(function ($q) {
+                    $q->where('is_cancelled', 0)->orWhereNull('is_cancelled');
+                })
                 ->pluck('dv_number')
                 ->map(fn ($n) => mb_strtolower(trim((string) $n)))
                 ->all();
