@@ -954,11 +954,37 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     font-weight: 600;
 }
 
-/* ----- v-text-field (same look as ExportReportDialog.vue) ----- */
+/* ----- v-text-field: one navy border on focus, nothing else -----
+   app.css draws the focus border on .v-field itself (navy) plus a gold glow, and the
+   @tailwindcss/forms rules can put a blue ring on the native <input>. Here the glow is
+   switched off and the native input never draws its own border, outline or ring, so the
+   only thing that changes on focus is the field border turning navy (like CheckLoginPage). */
+.popup-card :deep(.v-input) {
+    --ps-border: #cfd6e4;
+    --ps-border-hover: #aeb8cf;
+    --ps-border-focus: #14274e;
+    --ps-glow: transparent;
+}
+
 .popup-card :deep(.v-field) {
     background: #fff;
     color: var(--ink);
     font-size: 14px;
+}
+
+.popup-card :deep(.v-field--variant-outlined.v-field--focused) {
+    border-color: #14274e;
+    box-shadow: none;
+}
+
+.popup-card :deep(.v-field input),
+.popup-card :deep(.v-field input:focus),
+.popup-card :deep(.v-field input:focus-visible) {
+    border: 0;
+    border-color: transparent;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
 }
 
 .popup-card :deep(.v-field__input input::placeholder) {
@@ -972,22 +998,49 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     font-weight: 500;
 }
 
-/* Show / Hide sits inside the field; Generate one sits under it */
-.popup-card .toggle,
-.popup-card .link {
+/* ----- Show / Hide: inside the field, right end, vertically centered, no divider ----- */
+.popup-card :deep(.v-field__append-inner) {
+    align-self: stretch;
+    align-items: center;
+    padding: 0 8px 0 0; /* small gap to the right border */
+    border: 0;
+}
+
+.popup-card .toggle.v-btn {
+    height: 28px;
     min-width: 0;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    box-shadow: none;
+    outline: none;
+    color: var(--navy);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
+    line-height: 1;
 }
 
-.popup-card .link {
-    height: 24px;
-    padding: 0 6px;
-    font-size: 12px;
-    text-decoration: underline;
+.popup-card .toggle.v-btn:hover {
+    background: #eef1f6;
 }
 
+/* keyboard focus: a light gray background instead of the gold outline */
+.popup-card .toggle.v-btn:focus-visible,
+.popup-card .link.v-btn:focus-visible {
+    outline: none;
+    background: #eef1f6;
+}
+
+.popup-card .toggle.v-btn :deep(.v-btn__overlay),
+.popup-card .toggle.v-btn :deep(.v-btn__underlay),
+.popup-card .link.v-btn :deep(.v-btn__overlay),
+.popup-card .link.v-btn :deep(.v-btn__underlay) {
+    display: none;
+}
+
+/* ----- Hint row: hint on the left, "Generate one" flush with the right edge ----- */
 .hint-row {
     display: flex;
     justify-content: space-between;
@@ -999,6 +1052,19 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 
 .fld .hint-row {
     margin-bottom: 0;
+}
+
+.popup-card .link.v-btn {
+    height: 24px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: 4px;
+    color: var(--navy);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-decoration: underline;
 }
 
 .popup-actions {

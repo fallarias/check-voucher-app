@@ -17,7 +17,7 @@ const groupSelect = ref(null);
 const isOpen = ref(false); // true from open() until the dialog has finished closing
 const loading = ref(false);
 
-const selected = ref(''); // key of the chosen Document Type / Fund Name
+const selected = ref(null); // key of the chosen Document Type / Fund Name
 const dvInput = ref(''); // what is typed in the DV No. box
 const dvQuery = ref(''); // the typed text after the 300 ms delay (this is what filters the list)
 const notice = ref(''); // shown above the list
@@ -503,7 +503,7 @@ function submit() {
 
 /* ----- Open / close the <v-dialog> (v-model="show") ----- */
 function open() {
-    selected.value = '';
+    selected.value = null;
     clearSearch();
     resetEntered();
     notice.value = '';
@@ -580,17 +580,22 @@ defineExpose({ open, isOpen });
 
                     <div class="fld">
                         <label for="amount-group">Document Type / Fund Name</label>
-                        <select
+                        <v-select
                             id="amount-group"
                             ref="groupSelect"
                             v-model="selected"
+                            :items="groups"
+                            :item-title="(g) => `${g?.name ?? ''} (${g?.rows?.length ?? 0})`"
+                            item-value="key"
                             :disabled="groups.length === 0 || locked"
-                        >
-                            <option value="" disabled>Select a document type or fund name</option>
-                            <option v-for="g in groups" :key="g.key" :value="g.key">
-                                {{ g.name }} ({{ g.rows.length }})
-                            </option>
-                        </select>
+                            placeholder="Select a document type or fund name"
+                            persistent-placeholder
+                            variant="outlined"
+                            density="compact"
+                            rounded="lg"
+                            color="#14274e"
+                            hide-details
+                        />
                         <small v-if="locked" class="lock-note">
                             Locked while amounts are typed. Save them, or press x to remove them.
                         </small>
@@ -599,22 +604,31 @@ defineExpose({ open, isOpen });
                     <div class="fld">
                         <label for="amount-dv">DV No.</label>
                         <div class="search-row">
-                            <input
+                            <v-text-field
                                 id="amount-dv"
-                                type="search"
                                 v-model="dvInput"
+                                type="search"
                                 placeholder="ex. 200-2026-10-0066"
+                                autocomplete="off"
                                 :disabled="!current"
+                                variant="outlined"
+                                density="compact"
+                                rounded="lg"
+                                color="#14274e"
+                                hide-details
                                 @keydown.enter.prevent="applyNow"
                             />
-                            <button
+                            <v-btn
                                 v-if="dvInput !== ''"
+                                class="btn-cancel text-none"
                                 type="button"
-                                class="btn btn-light"
+                                color="primary"
+                                variant="outlined"
+                                rounded="lg"
                                 @click="clearSearch"
                             >
                                 Show all
-                            </button>
+                            </v-btn>
                         </div>
                     </div>
 
@@ -681,10 +695,26 @@ defineExpose({ open, isOpen });
 
                     <div class="popup-actions">
                         <span class="count">{{ typedCount }} to save</span>
-                        <button type="button" class="btn btn-light" @click="close">Cancel</button>
-                        <button type="submit" class="btn" :disabled="form.processing || !current">
+                        <v-btn
+                            class="btn-cancel text-none"
+                            type="button"
+                            color="primary"
+                            variant="outlined"
+                            rounded="lg"
+                            @click="close"
+                        >
+                            Cancel
+                        </v-btn>
+                        <v-btn
+                            class="btn-go text-none"
+                            type="submit"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            :disabled="form.processing || !current"
+                        >
                             {{ form.processing ? 'Saving…' : 'Save Amounts' }}
-                        </button>
+                        </v-btn>
                     </div>
                 </form>
             </v-card>
@@ -739,25 +769,16 @@ defineExpose({ open, isOpen });
                                 />
                             </div>
 
-                            <button
-                                type="button"
+                            <v-btn
                                 class="e-x"
+                                type="button"
+                                icon="mdi-close"
+                                variant="text"
+                                size="x-small"
+                                density="comfortable"
                                 :aria-label="`Remove the new amount for ${r.dv_number}`"
                                 @click="clearEntry(r.id)"
-                            >
-                                <svg
-                                    width="14"
-                                    height="14"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.4"
-                                    stroke-linecap="round"
-                                    aria-hidden="true"
-                                >
-                                    <path d="M6 6l12 12M18 6L6 18" />
-                                </svg>
-                            </button>
+                            />
 
                             <small v-if="form.errors['amounts.' + r.id]" class="row-error">
                                 {{ form.errors['amounts.' + r.id] }}
@@ -859,28 +880,72 @@ defineExpose({ open, isOpen });
     font-weight: 600;
 }
 
-.fld select,
-.fld input {
-    width: 100%;
-    padding: 10px 12px;
-    border: 1px solid #cfd6e4;
-    border-radius: 8px;
+/* ----- v-select / v-text-field: one navy border on focus, nothing else -----
+   app.css draws the focus border (navy) plus a gold glow; the glow is switched off here and
+   the native <input> never draws its own border, outline or ring (same as ManageAccounts.vue). */
+.popup-card :deep(.v-input) {
+    --ps-border: #cfd6e4;
+    --ps-border-hover: #aeb8cf;
+    --ps-border-focus: #14274e;
+    --ps-glow: transparent;
+}
+
+.popup-card :deep(.v-field) {
     background: #fff;
     color: var(--ink);
-    font: inherit;
+    font-size: 14px;
 }
 
-.fld select:focus,
-.fld input:focus,
-.money-in input:focus {
+/* select = same size as the DV No. box, placeholder centered */
+.popup-card :deep(.v-select .v-field) {
+    height: 48px;
+    min-height: 48px;
+}
+
+.popup-card :deep(.v-select .v-field__field) {
+    height: 100%;
+    min-height: 0;
+    align-items: center;
+}
+
+.popup-card :deep(.v-select .v-field__input) {
+    height: 100%;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    align-items: center;
+}
+
+.popup-card :deep(.v-select .v-field__input input) {
+    height: 100%;
+    padding: 10;
+}
+
+.popup-card :deep(.v-field--variant-outlined.v-field--focused) {
+    border-color: #14274e;
+    box-shadow: none;
+}
+
+.popup-card :deep(.v-field input),
+.popup-card :deep(.v-field input:focus),
+.popup-card :deep(.v-field input:focus-visible) {
+    border: 0;
+    border-color: transparent;
     outline: none;
-    border-color: var(--navy);
-    box-shadow: 0 0 0 3px rgba(212, 165, 58, 0.35);
+    box-shadow: none;
+    background: transparent;
 }
 
-.fld select:disabled,
-.fld input:disabled {
+.popup-card :deep(.v-field__input input::placeholder) {
+    color: #9aa3b8;
+    opacity: 1;
+}
+
+/* disabled: the old light gray box with normal-size text, not Vuetify's faded look */
+.popup-card :deep(.v-field--disabled) {
+    opacity: 1;
     background: #f3f5fa;
+    color: var(--muted);
     cursor: not-allowed;
 }
 
@@ -893,10 +958,11 @@ defineExpose({ open, isOpen });
 
 .search-row {
     display: flex;
+    align-items: stretch;
     gap: 8px;
 }
 
-.search-row input {
+.search-row :deep(.v-input) {
     flex: 1;
     min-width: 0;
 }
@@ -980,6 +1046,7 @@ thead th {
     font-variant-numeric: tabular-nums;
 }
 
+/* ----- Plain per-row and card inputs (kept native on purpose, styled to match the fields) ----- */
 /* the peso sign sits inside the input box, like the amount field of the voucher form */
 .money-in {
     position: relative;
@@ -1004,6 +1071,22 @@ thead th {
     color: var(--ink);
     font: inherit;
     font-variant-numeric: tabular-nums;
+}
+
+.money-in input:hover {
+    border-color: #aeb8cf;
+}
+
+/* focus: a single navy border, no ring, no glow */
+.money-in input:focus {
+    outline: none;
+    border-color: var(--navy);
+    box-shadow: none;
+}
+
+.money-in input::placeholder {
+    color: #9aa3b8;
+    opacity: 1;
 }
 
 tr.focus td {
@@ -1045,45 +1128,34 @@ tr.bad input,
     font-size: 13px;
 }
 
-.btn {
-    padding: 9px 16px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--navy);
-    color: #fff;
-    font: inherit;
+.popup-card .v-btn.btn-cancel,
+.popup-card .v-btn.btn-go {
     font-weight: 600;
-    cursor: pointer;
+    letter-spacing: normal;
     white-space: nowrap;
-    transition: background 0.15s ease, transform 0.1s ease;
 }
 
-.btn:hover:not(:disabled) {
-    background: #1f3a73;
-}
-
-.btn:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-.btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.btn-light {
+/* Cancel / Show all: white with a navy label and a light gray border */
+.popup-card .v-btn.btn-cancel {
     background: #fff;
     color: var(--navy);
-    border: 1px solid #cfd6e4;
+    border-color: #cfd6e4;
 }
 
-.btn-light:hover:not(:disabled) {
+.popup-card .v-btn.btn-cancel :deep(.v-btn__overlay),
+.popup-card .v-btn.btn-cancel :deep(.v-btn__underlay) {
+    display: none;
+}
+
+.popup-card .v-btn.btn-cancel:hover {
     background: #f3f5fa;
 }
 
-.btn:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
+/* keep the faded navy look of the old disabled button (Vuetify would turn it grey) */
+.popup-card .v-btn.btn-go.v-btn--disabled {
+    background: var(--navy);
+    color: #fff;
+    opacity: 0.5;
 }
 
 /* ----- Entered values card ----- */
@@ -1194,26 +1266,22 @@ tr.bad input,
     color: var(--navy);
 }
 
-.e-x {
-    display: grid;
-    place-items: center;
+/* the "x": a small icon v-btn, same 26px square as before */
+.entry .e-x.v-btn {
     width: 26px;
     height: 26px;
-    border: 0;
+    min-width: 0;
+    padding: 0;
     border-radius: 6px;
-    background: transparent;
     color: var(--muted);
-    cursor: pointer;
 }
 
-.e-x:hover {
-    background: #eef1f6;
+.entry .e-x.v-btn :deep(.v-icon) {
+    font-size: 16px;
+}
+
+.entry .e-x.v-btn:hover {
     color: var(--danger);
-}
-
-.e-x:focus-visible {
-    outline: 3px solid var(--gold);
-    outline-offset: 2px;
 }
 
 .entry .money-in span {
@@ -1268,7 +1336,6 @@ tr.bad input,
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .btn,
     .entry {
         transition: none;
     }
