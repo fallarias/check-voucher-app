@@ -76,7 +76,7 @@ const submit = () => {
                 </div>
             </div>
 
-            <div class="row">
+            <!-- <div class="row">
                 <label class="remember">
                     <input type="checkbox" name="remember" v-model="form.remember" />
                     <span>Remember me</span>
@@ -85,7 +85,7 @@ const submit = () => {
                 <Link v-if="canResetPassword" :href="route('password.request')" class="forgot">
                     Forgot your password?
                 </Link>
-            </div>
+            </div> -->
 
             <button type="submit" class="btn" :disabled="form.processing">
                 {{ form.processing ? 'Signing in…' : 'Sign in' }}
