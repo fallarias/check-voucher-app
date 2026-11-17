@@ -410,10 +410,16 @@ const info = computed(() => {
 /* wrapper that carries the tooltip (a disabled button gets no mouse events itself) */
 .cancel-wrap {
     display: block;
+    width: 100%;
 }
 
 .cancel-wrap.blocked {
     cursor: not-allowed;
+}
+
+.cancel-wrap :deep(.v-btn) {
+    width: 100%;
+    min-width: 100%;
 }
 
 /* ----- Cancelled rows: small red chip instead of the value ----- */
