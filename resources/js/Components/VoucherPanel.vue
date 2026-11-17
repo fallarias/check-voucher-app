@@ -165,7 +165,7 @@ const info = computed(() => {
         >
             <template #item.dv_number="{ item }">
                 <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
+                    {{ item.dv_number }}
                 </v-chip>
                 <template v-else>{{ item.dv_number }}</template>
             </template>
@@ -182,6 +182,20 @@ const info = computed(() => {
                     Cancelled
                 </v-chip>
                 <template v-else>{{ item.particulars }}</template>
+            </template>
+
+            <template #item.document_type="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.document_type }}</template>
+            </template>
+
+            <template #item.office_name="{ item }">
+                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
+                    Cancelled
+                </v-chip>
+                <template v-else>{{ item.office_name }}</template>
             </template>
 
             <template #item.amount="{ item }">

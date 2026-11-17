@@ -16,6 +16,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
@@ -36,10 +37,11 @@ use Throwable;
  * "New Voucher" log: the highest voucher id first (vouchers without that log come after the others).
  * The "#" column is numbered after sorting, so the newest voucher is 1.
  *
- * Look: copied from the table of resources/templates/Report_of_Checks_Issued.xlsx (the Report of
- * Checks Issued): Times New Roman 11, bold header, thin borders on every cell, text centered
- * horizontally and vertically, no wrap, no fill, black text, default row height (14.5 pt),
- * same page margins. Column widths are measured from the text (App\Support\ExcelColumnFit).
+ * Look (made easy to read for older readers): Times New Roman, header 13 pt bold with a color per
+ * column, data 12 pt black, every second data row striped, thin dark gray borders on every cell,
+ * text centered horizontally and vertically, header row 32 pt, data rows 24 pt (a row grows only
+ * when a text is too long for Excel's widest column and has to wrap). Column widths are measured
+ * from the text at the new sizes (App\Support\ExcelColumnFit, which measures at 11 pt, scaled here).
  */
 class VoucherLogExportController extends Controller
 {
@@ -62,11 +64,45 @@ class VoucherLogExportController extends Controller
 
     /** Font of the report's table (header and data rows). */
     private const FONT_NAME = 'Times New Roman';
-    private const FONT_SIZE = 11;
 
-    /** Default font and row height of the report template, so widths and row heights match it. */
+    /** Text sizes in points. */
+    private const HEADER_FONT_SIZE = 13;
+    private const DATA_FONT_SIZE   = 12;
+
+    /** ExcelColumnFit measures at this size (11 pt); widths are scaled from it. */
+    private const MEASURED_FONT_SIZE = 11;
+
+    /** Row heights in points. */
+    private const HEADER_ROW_HEIGHT = 32;
+    private const DATA_ROW_HEIGHT   = 24;
+
+    /** Height of one extra wrapped line, and the padding above and below, for 12 pt text. */
+    private const WRAP_LINE_HEIGHT = 16.5;
+    private const WRAP_PADDING     = 7.5;
+
+    /** Default font of the report template (column width units are based on it, so it stays 11). */
     private const DEFAULT_FONT_NAME = 'Aptos Narrow';
-    private const DEFAULT_ROW_HEIGHT = 14.5;
+    private const DEFAULT_FONT_SIZE = 11;
+
+    /** Colors (RGB, no #). */
+    private const BORDER_COLOR = '6B6B6B';
+    private const STRIPE_FILL  = 'DCE4F2';
+    private const BLACK        = '000000';
+    private const WHITE        = 'FFFFFF';
+
+    /** Header colors per column index: [fill, text]. */
+    private const HEADER_COLORS = [
+        0 => ['14274E', self::WHITE], // A  #
+        1 => ['14274E', self::WHITE], // B  Check Number
+        2 => ['14274E', self::WHITE], // C  Check Date
+        3 => ['14274E', self::WHITE], // D  DV No. Responsibility Center
+        4 => ['14274E', self::WHITE], // E  Particulars
+        5 => ['FFC857', self::BLACK], // F  Waiting Duration (amber)
+        6 => ['9CC9FF', self::BLACK], // G  Processing Duration (light blue)
+        7 => ['D9B8F2', self::BLACK], // H  For Advice Duration (light purple)
+        8 => ['A8E6B8', self::BLACK], // I  Released (light green)
+        9 => ['9B1C1C', self::WHITE], // J  Cancelled Date (dark red)
+    ];
 
     public function prepare(Request $request)
     {
@@ -216,12 +252,12 @@ class VoucherLogExportController extends Controller
     {
         $spreadsheet = new Spreadsheet();
 
-        // Same default font and row height as the report template (widths are measured against it)
-        $spreadsheet->getDefaultStyle()->getFont()->setName(self::DEFAULT_FONT_NAME)->setSize(self::FONT_SIZE);
+        // Same default font as the report template (column width units are based on it)
+        $spreadsheet->getDefaultStyle()->getFont()->setName(self::DEFAULT_FONT_NAME)->setSize(self::DEFAULT_FONT_SIZE);
 
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Voucher Logs');
-        $sheet->getDefaultRowDimension()->setRowHeight(self::DEFAULT_ROW_HEIGHT);
+        $sheet->getDefaultRowDimension()->setRowHeight(self::DATA_ROW_HEIGHT);
 
         $columnCount = count(self::HEADERS);
         $lastCol     = Coordinate::stringFromColumnIndex($columnCount);
@@ -253,11 +289,11 @@ class VoucherLogExportController extends Controller
 
         $lastRow = count($records) + 1;
 
-        // Look of the report's table: Times New Roman 11, thin borders on every cell,
-        // centered horizontally and vertically, no wrap, no fill, black text, General number format.
+        // 1. Whole table: Times New Roman 12 pt black, thin dark gray borders on every cell,
+        //    centered horizontally and vertically, no wrap, no fill.
         $sheet->getStyle("A1:{$lastCol}{$lastRow}")->applyFromArray([
-            'font'      => ['name' => self::FONT_NAME, 'size' => self::FONT_SIZE, 'bold' => false, 'color' => ['rgb' => '000000']],
-            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN]],
+            'font'      => ['name' => self::FONT_NAME, 'size' => self::DATA_FONT_SIZE, 'bold' => false, 'color' => ['rgb' => self::BLACK]],
+            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDER_COLOR]]],
             'alignment' => [
                 'horizontal' => Alignment::HORIZONTAL_CENTER,
                 'vertical'   => Alignment::VERTICAL_CENTER,
@@ -265,20 +301,74 @@ class VoucherLogExportController extends Controller
             ],
         ]);
 
-        // Header row bold (as the report's header)
-        $sheet->getStyle("A1:{$lastCol}1")->getFont()->setBold(true);
+        // 2. Stripe on every second data row (sheet rows 3, 5, 7, ...; row 2 stays white)
+        for ($row = 3; $row <= $lastRow; $row += 2) {
+            $sheet->getStyle("A{$row}:{$lastCol}{$row}")->getFill()
+                ->setFillType(Fill::FILL_SOLID)
+                ->getStartColor()->setRGB(self::STRIPE_FILL);
+        }
 
-        // Column widths measured from the text: nothing is cut (header measured bold)
-        foreach (ExcelColumnFit::fit(self::HEADERS, $textRows) as $i => $width) {
+        // 3. Header row: 13 pt bold, wrap on, centered, a fill and text color per column
+        foreach (self::HEADERS as $i => $label) {
             $col = Coordinate::stringFromColumnIndex($i + 1);
+            [$fill, $text] = self::HEADER_COLORS[$i];
 
-            $sheet->getColumnDimension($col)->setWidth($width);
+            $sheet->getStyle($col . '1')->applyFromArray([
+                'font'      => ['name' => self::FONT_NAME, 'size' => self::HEADER_FONT_SIZE, 'bold' => true, 'color' => ['rgb' => $text]],
+                'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $fill]],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical'   => Alignment::VERTICAL_CENTER,
+                    'wrapText'   => true,
+                ],
+            ]);
+        }
+
+        $sheet->getRowDimension(1)->setRowHeight(self::HEADER_ROW_HEIGHT);
+
+        // 4. Column widths measured at the new sizes. ExcelColumnFit measures at 11 pt, so the header
+        //    (measured bold) is scaled by 13/11 and the data by 12/11; the wider of the two wins.
+        //    Padding is scaled too, which only makes the columns a little roomier, never too small.
+        $headerWidths = ExcelColumnFit::fit(self::HEADERS, []);
+        $dataWidths   = ExcelColumnFit::fit([], $textRows);
+
+        $headerScale = self::HEADER_FONT_SIZE / self::MEASURED_FONT_SIZE;
+        $dataScale   = self::DATA_FONT_SIZE / self::MEASURED_FONT_SIZE;
+
+        $capped = []; // column index => true when the text needs more than Excel's widest column
+
+        foreach (array_keys(self::HEADERS) as $i) {
+            $col = Coordinate::stringFromColumnIndex($i + 1);
+            $raw = max(
+                ($headerWidths[$i] ?? 0.0) * $headerScale,
+                ($dataWidths[$i] ?? 0.0) * $dataScale
+            );
+
+            $sheet->getColumnDimension($col)->setWidth(round(min(ExcelColumnFit::MAX_COLUMN_WIDTH, $raw), 2));
 
             // Excel cannot make a column wider than 255. If a text needs more than that, wrap that
             // column so the text is still fully visible (only an extreme Particulars can reach this).
-            if ($width >= ExcelColumnFit::MAX_COLUMN_WIDTH) {
+            if ($raw > ExcelColumnFit::MAX_COLUMN_WIDTH) {
+                $capped[$i] = true;
                 $sheet->getStyle("{$col}2:{$col}{$lastRow}")->getAlignment()->setWrapText(true);
             }
+        }
+
+        // 5. Data row heights: 24 pt. A row whose text wraps (capped columns only) gets the height of
+        //    its lines, so nothing is cut (a fixed height would not grow by itself).
+        foreach ($textRows as $n => $cells) {
+            $lines = 1;
+
+            foreach (array_keys($capped) as $i) {
+                $units = ExcelColumnFit::units((string) ($cells[$i] ?? ''), false) * $dataScale;
+                $lines = max($lines, (int) ceil($units / ExcelColumnFit::MAX_COLUMN_WIDTH));
+            }
+
+            $height = $lines > 1
+                ? max(self::DATA_ROW_HEIGHT, $lines * self::WRAP_LINE_HEIGHT + self::WRAP_PADDING)
+                : self::DATA_ROW_HEIGHT;
+
+            $sheet->getRowDimension($n + 2)->setRowHeight($height);
         }
 
         // Header row stays visible while scrolling (the filter arrows are gone)

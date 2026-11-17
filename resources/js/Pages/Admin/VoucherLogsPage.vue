@@ -186,17 +186,6 @@ function exportExcel() {
 
             <div class="tools">
                 <div class="per-page">
-                    <v-btn
-                        class="text-none"
-                        color="primary"
-                        variant="flat"
-                        rounded="lg"
-                        prepend-icon="mdi-file-excel"
-                        :disabled="exportForm.processing || filtered.length === 0"
-                        @click="exportExcel"
-                    >
-                        {{ exportForm.processing ? 'Exporting…' : 'Export Excel' }}
-                    </v-btn>
                     <span>Show</span>
                     <v-select
                         v-model="filters.perPage"
@@ -219,7 +208,20 @@ function exportExcel() {
             <div class="panel-head">
                 <i class="dot"></i>
                 <h2>All activity</h2>
-                <span>{{ logs.length }} total</span>
+                <div style="display: flex; align-items: center; gap: 12px; margin-left: auto">
+                    <v-btn
+                        class="text-none export-btn"
+                        color="primary"
+                        variant="flat"
+                        rounded="lg"
+                        prepend-icon="mdi-file-excel"
+                        :disabled="exportForm.processing || filtered.length === 0"
+                        @click="exportExcel"
+                    >
+                        {{ exportForm.processing ? 'Exporting…' : 'Export Excel' }}
+                    </v-btn>
+                    <span>{{ logs.length }} total</span>
+                </div>
             </div>
 
             <div v-if="logs.length === 0" class="empty">No records found!</div>
@@ -437,6 +439,13 @@ function exportExcel() {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+/* Export button: keep the icon and text white inside the panel head */
+.export-btn,
+.export-btn :deep(span),
+.export-btn :deep(.v-icon) {
+    color: #fff;
 }
 
 /* ----- Type badges ----- */
