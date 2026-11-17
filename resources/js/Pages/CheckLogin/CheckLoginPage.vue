@@ -114,7 +114,7 @@ const nextDvNumber = (dv) => {
 const addItem = () => {
     const last = form.items[form.items.length - 1];
 
-    form.items.push({ ...blankItem(), dv_number: nextDvNumber(last?.dv_number) });
+    form.items.push({ ...blankItem(), dv_number: nextDvNumber(last?.dv_number), document_name: last?.document_name ?? '', });
 };
 
 const removeItem = (index) => {
