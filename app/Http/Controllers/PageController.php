@@ -9,7 +9,7 @@ use App\Models\Fund;
 use App\Models\User;
 use App\Models\Vouchers;
 use App\Support\Names;
-use App\Support\WorkingTime;
+use App\Support\VoucherLogDurations;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\Request;
@@ -205,14 +205,12 @@ class PageController extends Controller
             ->orderBy('id')
             ->get();
 
-        // created_at is filled by the database; read it as Manila time like the old page did
-        $times = [];
-        foreach ($all as $log) {
-            $times[$log->id] = Carbon::parse($log->getRawOriginal('created_at'), 'Asia/Manila');
-        }
+        // created_at is filled by the database; read as Manila time like the old page did
+        // (shared with the Excel export: App\Support\VoucherLogDurations)
+        $times = VoucherLogDurations::times($all);
 
         // log id => "32 mins", only for steps that the next step has already closed
-        $durations = $this->stepDurations($all, $times);
+        $durations = VoucherLogDurations::forLogs($all, $times);
 
         $logs = $all
             ->map(function (AuditLogs $log) use ($times, $durations) {
@@ -220,6 +218,8 @@ class PageController extends Controller
 
                 return [
                     'id'          => $log->id,
+                    // used by the Export Excel button to know which vouchers match the search
+                    'voucher_id'  => $log->voucher_id,
                     'name'        => $log->user?->name ?: $log->voucher?->submitted_by,
                     'role'        => $log->user?->name ? 'Employee' : 'Client',
                     'message'     => $log->message,
@@ -241,53 +241,6 @@ class PageController extends Controller
         ]);
     }
 
-    /**
-     * Duration of each step a voucher was IN, worked out from the logs of the same voucher
-     * (nothing is stored, so old data is correct too). It is filled in only when the next step exists:
-     *
-     *   New Voucher log         = created        -> Receive click        (Processing Voucher log)
-     *   Processing Voucher log  = Receive click  -> To Be Advise click   (For Advice log)
-     *   For Advice log          = To Be Advise   -> Release click        (Releasing log)
-     *
-     * Releasing and every other log (Check Number, Amount, Cancelled) never get a duration, and a
-     * cancelled voucher never reaches its next step, so its open step stays empty.
-     * The counting rules (working hours, overtime, weekends) live in App\Support\WorkingTime.
-     *
-     * @param  \Illuminate\Support\Collection<int, AuditLogs>  $logs   all logs, oldest first
-     * @param  array<int, Carbon>                              $times  log id => log time
-     * @return array<int, string>                                      log id => text to show
-     */
-    private function stepDurations($logs, array $times): array
-    {
-        $out = [];
-
-        foreach ($logs->groupBy('voucher_id') as $voucherLogs) {
-            $first  = []; // log type => first log of that type
-            $clicks = []; // times of every employee click of this voucher
-
-            foreach ($voucherLogs as $log) {
-                $first[$log->type] ??= $log;
-
-                // only employee actions extend a working day (the client's submit does not)
-                if ($log->user_id !== null && in_array($log->type, self::CLICK_TYPES, true)) {
-                    $clicks[] = $times[$log->id];
-                }
-            }
-
-            foreach (self::STEP_ENDS as $type => $nextType) {
-                if (! isset($first[$type], $first[$nextType])) {
-                    continue; // step still open
-                }
-
-                $out[$first[$type]->id] = WorkingTime::format(
-                    WorkingTime::seconds($times[$first[$type]->id], $times[$first[$nextType]->id], $clicks)
-                );
-            }
-        }
-
-        return $out;
-    }
-
 
     /** Pipeline stages, in the order a voucher moves through them (key = voucher status) */
     private const STAGES = [
@@ -296,16 +249,6 @@ class PageController extends Controller
         'to be advise' => ['label' => 'To Be Advice', 'hint' => 'Being advised'],
         'release'      => ['label' => 'Released',     'hint' => 'Released and notified'],
     ];
-
-    /** Log type of a step => log type of the step that closes it. */
-    private const STEP_ENDS = [
-        'New Voucher'        => 'Processing Voucher', // closed by the Receive click
-        'Processing Voucher' => 'For Advice',         // closed by the To Be Advise click
-        'For Advice'         => 'Releasing',          // closed by the Release click
-    ];
-
-    /** Log types made by an employee click: Receive, To Be Advise, Release. */
-    private const CLICK_TYPES = ['Processing Voucher', 'For Advice', 'Releasing'];
 
     /** The four lists shown on the page, keyed by the status stored in the database. */
     private const STATUSES = ['waiting', 'received', 'to be advise', 'release'];

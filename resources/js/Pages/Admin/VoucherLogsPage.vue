@@ -1,11 +1,13 @@
 <script setup>
 import { computed, watch } from 'vue';
+import { useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
+import Swal from 'sweetalert2';
 
 // Props from Admin\VoucherLogController@index:
 //   pipeline: { key, label, hint, count, total }[]
-//   logs:     { id, name, role, message, type, particulars, date, ago, duration }[]
+//   logs:     { id, voucher_id, name, role, message, type, particulars, date, ago, duration }[]
 //   today:    string
 const props = defineProps({
     pipeline: { type: Array, default: () => [] },
@@ -103,6 +105,38 @@ const info = computed(() => {
     if (total !== rows.value.length) text += ` (filtered from ${rows.value.length})`;
     return text;
 });
+
+/* ----- Export Excel -----
+   One row per voucher. It exports every voucher that has at least one log line matching the
+   current search (all pages, not only the one on screen). The ids are posted with useForm; the
+   controller answers with Inertia::location(...), which starts the download. */
+const exportForm = useForm({ voucher_ids: [] });
+
+function exportExcel() {
+    if (exportForm.processing) return;
+
+    const ids = [...new Set(filtered.value.map((r) => r.voucher_id))].filter((id) => id != null);
+    if (ids.length === 0) return;
+
+    exportForm
+        .transform(() => ({ voucher_ids: ids }))
+        .post(route('admin.voucher_logs.export'), {
+            preserveScroll: true,
+            preserveState: true,
+            onError: (errors) => {
+                Swal.fire({
+                    title: 'Export failed',
+                    text: Object.values(errors)[0] || 'Something went wrong. Please try again.',
+                    icon: 'error',
+                    iconColor: '#b42318',
+                    confirmButtonText: 'OK',
+                    confirmButtonColor: '#14274e',
+                    backdrop: 'rgba(13, 27, 56, 0.3)',
+                    customClass: { popup: 'swal-rounded' },
+                });
+            },
+        });
+}
 </script>
 
 <template>
@@ -150,21 +184,34 @@ const info = computed(() => {
                 @update:model-value="onSearch"
             />
 
-            <div class="per-page">
-                <span>Show</span>
-                <v-select
-                    v-model="filters.perPage"
-                    class="logs-per-page toolbar-field toolbar-field--sm"
-                    :items="PER_PAGE_OPTIONS"
-                    variant="outlined"
-                    density="compact"
-                    rounded="lg"
-                    color="primary"
-                    bg-color="surface"
-                    hide-details
-                    aria-label="Rows per page"
-                />
-                <span>per page</span>
+            <div class="tools">
+                <div class="per-page">
+                    <v-btn
+                        class="text-none"
+                        color="primary"
+                        variant="flat"
+                        rounded="lg"
+                        prepend-icon="mdi-file-excel"
+                        :disabled="exportForm.processing || filtered.length === 0"
+                        @click="exportExcel"
+                    >
+                        {{ exportForm.processing ? 'Exporting…' : 'Export Excel' }}
+                    </v-btn>
+                    <span>Show</span>
+                    <v-select
+                        v-model="filters.perPage"
+                        class="logs-per-page toolbar-field toolbar-field--sm"
+                        :items="PER_PAGE_OPTIONS"
+                        variant="outlined"
+                        density="compact"
+                        rounded="lg"
+                        color="primary"
+                        bg-color="surface"
+                        hide-details
+                        aria-label="Rows per page"
+                    />
+                    <span>per page</span>
+                </div>
             </div>
         </v-card>
 
