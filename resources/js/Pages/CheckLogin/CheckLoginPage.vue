@@ -88,6 +88,17 @@ watch(
     },
 );
 
+// The combobox sends the whole option object when an option is picked,
+// a plain string when typed, and null when cleared. Always store a string.
+const onIdChange = (v) => {
+    const id = String(text(v !== null && typeof v === 'object' ? v.value : v));
+    form.id_number = id;
+
+    // Picked (or typed) a saved ID: put its name in Submitted By. No name: leave it as is.
+    const name = nameById.value.get(id.trim());
+    if (name) form.submitted_by = name;
+};
+
 // "200-2026-12-0058" -> "200-2026-12-0059"  (last number +1, zeros kept)
 const nextDvNumber = (dv) => {
     const match = String(dv ?? '').trim().match(/^(.*?)(\d+)(\D*)$/);
@@ -225,7 +236,7 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
                                     hide-no-data
                                     placeholder="Type or pick a saved ID number"
                                     :error="!!form.errors.id_number"
-                                    @update:model-value="(v) => (form.id_number = text(v))"
+                                    @update:model-value="onIdChange"
                                 >
                                     <template #item="{ props: itemProps, item }">
                                         <v-list-item v-bind="itemProps" :title="item.raw.label" />
