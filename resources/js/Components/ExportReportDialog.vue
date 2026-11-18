@@ -302,7 +302,7 @@ defineExpose({ open, isOpen });
                             :aria-invalid="form.errors.from ? 'true' : undefined"
                             @input="form.clearErrors('from', 'to')"
                         />
-                        <small class="hint">{{ fromDateHint ?? 'ex. 12/11/2026' }}</small>
+                        <small class="hint">Start: {{ fromDateHint ?? 'ex. 12/11/2026' }}</small>
                         <small v-if="form.errors.from" class="field-error">{{ form.errors.from }}</small>
                     </div>
 
@@ -317,7 +317,7 @@ defineExpose({ open, isOpen });
                             :aria-invalid="form.errors.to ? 'true' : undefined"
                             @input="form.clearErrors('from', 'to')"
                         />
-                        <small class="hint">{{ toDateHint ?? 'ex. 12/12/2026' }}</small>
+                        <small class="hint">End: {{ toDateHint ?? 'ex. 12/12/2026' }}</small>
                         <small v-if="form.errors.to" class="field-error">{{ form.errors.to }}</small>
                     </div>
                 </div>
@@ -333,9 +333,9 @@ defineExpose({ open, isOpen });
                             autocomplete="off"
                             v-model="form.check_from"
                             :aria-invalid="form.errors.check_from ? 'true' : undefined"
-                            :placeholder="checkFromHint ?? 'ex. 7560'"
                             @input="digitsOnly('check_from')"
                         />
+                        <small class="hint">Start: {{ checkFromHint ?? '000001' }}</small>
                         <small v-if="form.errors.check_from" class="field-error">{{ form.errors.check_from }}</small>
                     </div>
 
@@ -349,9 +349,9 @@ defineExpose({ open, isOpen });
                             autocomplete="off"
                             v-model="form.check_to"
                             :aria-invalid="form.errors.check_to ? 'true' : undefined"
-                            :placeholder="checkToHint ?? 'ex. 7565'"
                             @input="digitsOnly('check_to')"
                         />
+                        <small class="hint">End: {{ checkToHint ?? '100000' }}</small>
                         <small v-if="form.errors.check_to" class="field-error">{{ form.errors.check_to }}</small>
                     </div>
                 </div>
