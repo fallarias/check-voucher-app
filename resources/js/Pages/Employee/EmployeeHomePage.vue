@@ -8,9 +8,10 @@ import ReleaseDialog from '@/Components/ReleaseDialog.vue';
 import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 
-// Props from EmployeeVoucherController@index:
+// Props from PageController@employee_homepage_display:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
 //           the `release` list also holds the cancelled vouchers (row.is_cancelled = true)
+//           every list is sorted newest first by the time the voucher entered that list
 //   today:  string  (already formatted, Asia/Manila)
 //   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 //   amountables: lazy prop, only present after the "Amount" dialog asks for it
@@ -139,6 +140,10 @@ function showNotice(message) {
     noticeTimer = setTimeout(() => (notice.value = ''), 6000);
 }
 
+// The tab a voucher lands in after each button. The controller sorts that tab newest first,
+// so showing its page 1 puts the moved voucher at the top of the screen.
+const MOVES_TO = { receive: 'received', advise: 'to be advise' };
+
 function act(row, action) {
     if (processing.value !== null) return;
     processing.value = row.id;
@@ -148,11 +153,39 @@ function act(row, action) {
         { action },
         {
             preserveScroll: true,
+            onSuccess: () => {
+                if (MOVES_TO[action]) pages[MOVES_TO[action]] = 1;
+            },
             onError: (errors) =>
                 showNotice(errors.voucher || 'Something went wrong. Please try again.'),
             onFinish: () => (processing.value = null),
         },
     );
+}
+
+/* ----- Page 1 after the Release and Cancel dialogs -----
+   Those dialogs save by themselves, so the page cannot hook their success. Instead it
+   remembers which tab the voucher was in when the dialog opened and, once the dialog has
+   closed, looks again. If the voucher now sits in another tab (released, or cancelled into
+   "Released and Cancelled"), that tab goes back to page 1. Closing with Cancel or a refused
+   save leaves the voucher where it was, so nothing changes then. */
+function tabOf(id) {
+    return tabs.find((t) => (props.groups[t.key] ?? []).some((r) => r.id === id))?.key ?? null;
+}
+
+let pendingMove = null;
+
+function trackMove(row) {
+    pendingMove = { id: row.id, from: tabOf(row.id) };
+}
+
+function settleMove() {
+    const move = pendingMove;
+    pendingMove = null;
+    if (!move) return;
+
+    const now = tabOf(move.id);
+    if (now && now !== move.from) pages[now] = 1;
 }
 
 /* ----- Sign out (was an Inertia <Link method="post" as="button">) ----- */
@@ -178,6 +211,7 @@ function openAmountDialog() {
 const releaseDialog = ref(null);
 
 function openReleaseDialog(row) {
+    trackMove(row);
     releaseDialog.value?.open(row);
 }
 
@@ -185,8 +219,24 @@ function openReleaseDialog(row) {
 const cancelDialog = ref(null);
 
 function openCancelDialog(row) {
+    trackMove(row);
     cancelDialog.value?.open(row);
 }
+
+// isOpen turns false after the dialog has finished closing, when `groups` is already updated
+watch(
+    () => releaseDialog.value?.isOpen,
+    (open, was) => {
+        if (was && !open) settleMove();
+    },
+);
+
+watch(
+    () => cancelDialog.value?.isOpen,
+    (open, was) => {
+        if (was && !open) settleMove();
+    },
+);
 
 /* ----- Excel export dialog ("Export Excel" button of the Released tab) ----- */
 const exportDialog = ref(null);

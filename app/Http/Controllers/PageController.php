@@ -50,12 +50,22 @@ class PageController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        // voucher id => the time it entered its current tab (see enteredAt below)
+        $stamps = $this->statusTimes();
+        $when   = [];
+
         foreach ($vouchers as $v) {
             $cancelled = (bool) $v->is_cancelled;
 
             // Cancelled vouchers always go to the "Released and Cancelled" list (key 'release'),
             // whatever status they were cancelled in. They never show in the other lists.
             $key = $cancelled ? 'release' : $v->status;
+
+            // Time the voucher entered its current tab: the latest audit log of that step,
+            // or created_at when it has no such log. Editing a check number or amount
+            // writes other log types, so it never changes this time.
+            $type        = $cancelled ? 'Cancelled' : self::ENTRY_LOG[$v->status];
+            $when[$v->id] = $stamps[$v->id][$type] ?? (string) $v->getRawOriginal('created_at');
 
             $groups[$key][] = [
                 'id'            => $v->id,
@@ -78,6 +88,13 @@ class PageController extends Controller
             ];
         }
 
+        // Newest first in every tab; same time -> highest voucher id first.
+        // Released and Cancelled rows are one list, ordered only by this time.
+        foreach ($groups as $key => $rows) {
+            usort($rows, fn (array $a, array $b) => [$when[$b['id']], $b['id']] <=> [$when[$a['id']], $a['id']]);
+            $groups[$key] = $rows;
+        }
+
         return Inertia::render('Employee/EmployeeHomePage', [
             'groups' => $groups,
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
@@ -93,6 +110,41 @@ class PageController extends Controller
             // Same idea for the "Amount" dialog
             'amountables' => Inertia::optional(fn () => $this->amountables()),
         ]);
+    }
+
+    /**
+     * Audit log type written when a voucher ENTERS each status (see AuditLogs).
+     * Check Number and Amount logs are not listed on purpose: they are edits, not moves.
+     * A cancelled voucher uses 'Cancelled' instead (handled where this is read).
+     */
+    private const ENTRY_LOG = [
+        'waiting'      => 'New Voucher',
+        'received'     => 'Processing Voucher',
+        'to be advise' => 'For Advice',
+        'release'      => 'Releasing',
+    ];
+
+    /**
+     * Latest time of every "entered a step" log, per voucher: [voucher id][log type] => created_at.
+     * One grouped query; created_at is kept as the raw database text so it compares
+     * the same way as the voucher's own created_at.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function statusTimes(): array
+    {
+        $out = [];
+
+        AuditLogs::query()
+            ->whereIn('type', [...array_values(self::ENTRY_LOG), 'Cancelled'])
+            ->groupBy('voucher_id', 'type')
+            ->selectRaw('voucher_id, type, MAX(created_at) AS at')
+            ->get()
+            ->each(function ($row) use (&$out) {
+                $out[(int) $row->voucher_id][$row->type] = (string) $row->at;
+            });
+
+        return $out;
     }
 
     /** where() closure: only vouchers that are not cancelled (is_cancelled = 0 or NULL). */
