@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch } from 'vue';
+import { computed, onBeforeUnmount, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
@@ -15,7 +15,24 @@ const props = defineProps({
     today: { type: String, default: '' },
 });
 
-const { filters, searchBox, page, matchesTerms, paginate } = useListFilters('logFilters');
+// sessionStorage key of the saved search text + rows per page (used by useListFilters)
+const FILTERS_KEY = 'logFilters';
+
+const { filters, searchBox, page, matchesTerms, paginate } = useListFilters(FILTERS_KEY);
+
+// Leaving the page (logout, another page): forget the saved search text, keep rows per page
+function forgetSearch() {
+    try {
+        const stored = JSON.parse(sessionStorage.getItem(FILTERS_KEY) || '{}');
+        delete stored.query;
+        sessionStorage.setItem(FILTERS_KEY, JSON.stringify(stored));
+    } catch {
+        /* nothing saved or storage unavailable */
+    }
+}
+
+// This page has no tabs, so the search is only cleared when the page is left
+onBeforeUnmount(forgetSearch);
 
 // One accent color per stage (the keys are the voucher statuses)
 const TONES = {

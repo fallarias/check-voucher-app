@@ -34,6 +34,9 @@ const tabs = [
 
 const PER_PAGE_OPTIONS = [10, 20, 50, 100, 200, 500];
 
+// sessionStorage key of the saved search text + rows per page
+const FILTERS_KEY = 'voucherFilters';
+
 /* ----- Remembered only while this browser tab stays open ----- */
 const read = (k) => {
     try {
@@ -56,7 +59,7 @@ const activeTab = computed(() => tabs.find((t) => t.key === active.value));
 
 let saved = {};
 try {
-    saved = JSON.parse(read('voucherFilters') || '{}');
+    saved = JSON.parse(read(FILTERS_KEY) || '{}');
 } catch {
     saved = {};
 }
@@ -79,12 +82,35 @@ watch(searchBox, (v) => {
 watch(
     () => [filters.query, filters.perPage],
     () => {
-        write('voucherFilters', JSON.stringify(filters));
+        write(FILTERS_KEY, JSON.stringify(filters));
         Object.keys(pages).forEach((k) => (pages[k] = 1));
     },
 );
 
-watch(active, (v) => write('voucherTab', v));
+/* ----- Clearing the search -----
+   Empties the typed text and the applied search, so every tab shows its full list again.
+   Rows per page is not touched. The watch above saves the empty search to sessionStorage. */
+function clearSearch() {
+    clearTimeout(searchTimer); // a half-typed search must not come back 150 ms later
+    searchBox.value = '';
+    filters.query = '';
+}
+
+// Another tab: the search starts empty
+watch(active, (v) => {
+    write('voucherTab', v);
+});
+
+// Leaving the page (logout, another page): forget the saved search text, keep rows per page
+function forgetSearch() {
+    try {
+        const stored = JSON.parse(read(FILTERS_KEY) || '{}');
+        delete stored.query;
+        write(FILTERS_KEY, JSON.stringify(stored));
+    } catch {
+        /* nothing saved or storage unavailable */
+    }
+}
 
 /* ----- Search: runs in the browser over the rows already loaded ----- */
 const money = (n) =>
@@ -288,6 +314,9 @@ onBeforeUnmount(() => {
     clearTimeout(searchTimer);
     clearTimeout(noticeTimer);
     document.removeEventListener('visibilitychange', onVisible);
+
+    // leaving this page (logout or another page): the next visit starts with an empty search
+    forgetSearch();
 });
 </script>
 

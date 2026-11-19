@@ -15,7 +15,29 @@ const props = defineProps({
     today: { type: String, default: '' },
 });
 
-const { filters, searchBox, page, matchesTerms, paginate } = useListFilters('accountFilters');
+// sessionStorage key of the saved search text + rows per page (used by useListFilters)
+const FILTERS_KEY = 'accountFilters';
+
+const { filters, searchBox, page, matchesTerms, paginate } = useListFilters(FILTERS_KEY);
+
+/* ----- Clearing the search -----
+   Empties the typed text and the applied search, so the table shows the full list again.
+   Rows per page is not touched. useListFilters saves the empty search to sessionStorage. */
+function clearSearch() {
+    searchBox.value = '';
+    filters.query = '';
+}
+
+// Leaving the page (logout, another page): forget the saved search text, keep rows per page
+function forgetSearch() {
+    try {
+        const stored = JSON.parse(sessionStorage.getItem(FILTERS_KEY) || '{}');
+        delete stored.query;
+        sessionStorage.setItem(FILTERS_KEY, JSON.stringify(stored));
+    } catch {
+        /* nothing saved or storage unavailable */
+    }
+}
 
 /* ----- Rows ----- */
 function initials(s) {
@@ -40,6 +62,11 @@ const rows = computed(() =>
 /* ----- Filter cards ----- */
 const card = ref('all'); // all | active | inactive | admin
 watch(card, () => (page.value = 1));
+
+// Clicking a card works like a tab: it also empties the search
+function selectCard(key) {
+    card.value = key;
+}
 
 const cards = computed(() => {
     const total = rows.value.length;
@@ -247,7 +274,12 @@ function submitAdd() {
     });
 }
 
-onBeforeUnmount(() => clearTimeout(noticeTimer));
+onBeforeUnmount(() => {
+    clearTimeout(noticeTimer);
+
+    // leaving this page (logout or another page): the next visit starts with an empty search
+    forgetSearch();
+});
 </script>
 
 <template>
@@ -268,9 +300,9 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
                 tabindex="0"
                 :aria-pressed="card === c.key"
                 :style="{ '--tone': c.tone }"
-                @click="card = c.key"
-                @keydown.enter.prevent="card = c.key"
-                @keydown.space.prevent="card = c.key"
+                @click="selectCard(c.key)"
+                @keydown.enter.prevent="selectCard(c.key)"
+                @keydown.space.prevent="selectCard(c.key)"
             >
                 <span class="bar" aria-hidden="true"></span>
                 <span class="count">{{ c.count }}</span>
