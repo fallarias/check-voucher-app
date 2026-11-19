@@ -26,10 +26,16 @@ class PageController extends Controller
             'fund'     => Fund::orderBy('name')->pluck('name'),
 
             // Most recent name saved for each ID number, used to auto-fill the form
-            'submitters' => Vouchers::whereIn(
+            'submitters' => Vouchers::with('office:id,name')->whereIn(
                 'id',
                 Vouchers::selectRaw('MAX(id)')->groupBy('id_number')
-            )->orderBy('id_number')->get(['id_number', 'submitted_by']),
+            )->orderBy('id_number')->get(['id', 'id_number', 'submitted_by', 'email', 'office_id'])
+                ->map(fn ($v) => [
+                    'id_number'    => $v->id_number,
+                    'submitted_by' => $v->submitted_by,
+                    'email'        => $v->email,
+                    'office'       => $v->office?->name,
+                ]),
         ]);
 
     }

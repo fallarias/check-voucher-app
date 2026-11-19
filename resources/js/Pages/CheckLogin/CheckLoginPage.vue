@@ -5,7 +5,7 @@ import { Head, useForm, Link } from '@inertiajs/vue3';
 // Props expected from the controller:
 //   offices:  string[]  (office names)
 //   docTypes: string[]  (document types)
-//   submitters: { id_number: string, submitted_by: string }[]  (people saved on earlier vouchers)
+//   submitters: { id_number: string, submitted_by: string, office_name: string, email: string }[]  (people saved on earlier vouchers)
 const props = defineProps({
     offices: { type: Array, default: () => [] },
     docTypes: { type: Array, default: () => [] },
@@ -62,7 +62,7 @@ const idOptions = computed(() =>
     props.submitters.map((s) => ({
         title: String(s.id_number),
         value: String(s.id_number),
-        label: `${s.id_number} — ${s.submitted_by}`,
+        label: `${s.id_number} —  ${s.submitted_by}`,
     })),
 );
 
@@ -76,27 +76,26 @@ const idFilter = (value, query, item) => {
     );
 };
 
-const nameById = computed(
-    () => new Map(props.submitters.map((s) => [String(s.id_number).trim(), s.submitted_by])),
+const submitterById = computed(
+    () => new Map(props.submitters.map((s) => [String(s.id_number).trim(), s])),
 );
 
-watch(
-    () => form.id_number,
-    (id) => {
-        const name = nameById.value.get(String(id ?? '').trim());
-        if (name) form.submitted_by = name;
-    },
-);
+// One place that fills the fields
+const fillFromId = (id) => {
+    const s = submitterById.value.get(String(id ?? '').trim());
+    if (!s) return; // no match: leave the fields as they are
+    form.submitted_by = s.submitted_by ?? '';
+    form.office_name  = s.office ?? '';
+    form.email        = s.email ?? '';
+};
+
+watch(() => form.id_number, fillFromId);
 
 // The combobox sends the whole option object when an option is picked,
 // a plain string when typed, and null when cleared. Always store a string.
 const onIdChange = (v) => {
     const id = String(text(v !== null && typeof v === 'object' ? v.value : v));
     form.id_number = id;
-
-    // Picked (or typed) a saved ID: put its name in Submitted By. No name: leave it as is.
-    const name = nameById.value.get(id.trim());
-    if (name) form.submitted_by = name;
 };
 
 // "200-2026-12-0058" -> "200-2026-12-0059"  (last number +1, zeros kept)
