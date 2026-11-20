@@ -37,7 +37,7 @@ function onAction(row) {
 const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
 
 // "Cancel voucher" under the action button: Processing and To Be Advise only
-const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
+const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise' || props.tabKey === 'release');
 
 // A row can only be cancelled when it has a check number (null, '' and only spaces count as empty)
 const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
@@ -78,7 +78,7 @@ const headers = computed(() =>
         { title: 'Date Check', key: 'date_check' },
         { title: 'Particulars', key: 'particulars' },
         { title: 'Document type', key: 'document_type' },
-        { title: 'Office', key: 'office_name' },
+        { title: 'Check Number', key: 'check_number' },
         { title: 'Amount', key: 'amount' },
         { title: 'Payee name', key: 'payee_name' },
         { title: 'Payee email', key: 'payee_email' },
@@ -191,11 +191,11 @@ const info = computed(() => {
                 <template v-else>{{ item.document_type }}</template>
             </template>
 
-            <template #item.office_name="{ item }">
+            <template #item.check_number="{ item }">
                 <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
                     Cancelled
                 </v-chip>
-                <template v-else>{{ item.office_name }}</template>
+                <template v-else>{{ item.check_number }}</template>
             </template>
 
             <template #item.amount="{ item }">
@@ -269,7 +269,35 @@ const info = computed(() => {
                     </v-tooltip>
                 </div>
 
-                <v-chip v-else color="success" variant="tonal" size="small">Released</v-chip>
+                <div v-else>
+                    <v-chip color="success" variant="tonal" size="small">Released</v-chip>
+                    <v-tooltip
+                        v-if="canCancel"
+                        location="top"
+                        :disabled="hasCheck(item)"
+                        :text="CANCEL_BLOCKED_TEXT"
+                    >
+                        <template #activator="{ props: tip }">
+                            <span
+                                v-bind="tip"
+                                class="cancel-wrap"
+                                :class="{ blocked: !hasCheck(item) }"
+                            >
+                                <v-btn
+                                    class="text-none"
+                                    color="primary"
+                                    variant="outlined"
+                                    rounded="lg"
+                                    block
+                                    :disabled="busyId !== null || !hasCheck(item)"
+                                    @click="onCancel(item)"
+                                >
+                                    Cancel voucher
+                                </v-btn>
+                            </span>
+                        </template>
+                    </v-tooltip>
+                </div>
             </template>
 
             <template #no-data>
