@@ -264,7 +264,7 @@ const info = computed(() => {
             </template>
 
             <template #item.document_type="{ item }">
-                <span v-if="item.is_cancelled" class="void">{{ item.document_type || '—' }}</span>
+                <span v-if="item.is_cancelled" class="dash">&mdash;</span>
                 <template v-else>{{ item.document_type }}</template>
             </template>
 
