@@ -17,19 +17,16 @@ class AuthenticatedSessionController extends Controller
     /**
      * Display the login view.
      *
-     * The demo account list and the demo password are sent ONLY when APP_ENV is "local".
-     * In any other environment the list is empty and the password is null, so the page
-     * shows nothing extra.
+     * The list of Active accounts is sent in every environment (name, role and email only).
+     * demoPassword stays null unless config/demo.php and DEMO_LOGIN_PASSWORD exist.
      */
     public function create(): Response
     {
-        $isLocal = app()->environment('local');
-
         return Inertia::render('Auth/Login', [
             'canResetPassword' => Route::has('password.request'),
             'status' => session('status'),
-            'demoAccounts' => $isLocal ? $this->demoAccounts() : [],
-            'demoPassword' => $isLocal ? $this->demoPassword() : null,
+            'demoAccounts' => $this->demoAccounts(),
+            'demoPassword' => $this->demoPassword(),
         ]);
     }
 
