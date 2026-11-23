@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
     tabKey: { type: String, required: true },
@@ -70,6 +70,23 @@ watch(
 // Row numbers run down the whole result list, so page 2 starts at 11, 21, ...
 const numbered = computed(() => props.rows.map((row, i) => ({ ...row, n: i + 1 })));
 
+/* ----- Table view options (display only; they reset when you switch tabs) ----- */
+// Row density: comfortable (default) or compact
+const compact = ref(false);
+
+// Columns that can be hidden. #, DV No. and Status are always shown.
+const OPTIONAL_COLUMNS = [
+    { key: 'date_check', title: 'Date Check' },
+    { key: 'particulars', title: 'Particulars' },
+    { key: 'document_type', title: 'Document type' },
+    { key: 'check_number', title: 'Check Number' },
+    { key: 'amount', title: 'Amount' },
+    { key: 'payee_name', title: 'Payee name' },
+    { key: 'payee_email', title: 'Payee email' },
+];
+const visible = ref(OPTIONAL_COLUMNS.map((c) => c.key));
+const hiddenCount = computed(() => OPTIONAL_COLUMNS.length - visible.value.length);
+
 // Sorting is off on every column: the order is exactly what the controller sent
 const headers = computed(() =>
     [
@@ -83,8 +100,13 @@ const headers = computed(() =>
         { title: 'Payee name', key: 'payee_name' },
         { title: 'Payee email', key: 'payee_email' },
         { title: props.tabKey === 'release' ? 'Status' : 'Action', key: 'actions', width: 180 },
-    ].map((h) => ({ sortable: false, align: 'center', ...h })),
+    ]
+        .filter((h) => !OPTIONAL_COLUMNS.some((c) => c.key === h.key) || visible.value.includes(h.key))
+        .map((h) => ({ sortable: false, align: 'center', ...h })),
 );
+
+// A cancelled row is shown muted with a light red tint (display only)
+const rowProps = ({ item }) => ({ class: item?.is_cancelled ? 'row-cancelled' : undefined });
 
 const info = computed(() => {
     const to = Math.min(start.value + props.perPage, props.rows.length);
@@ -107,6 +129,65 @@ const info = computed(() => {
             <i class="dot"></i>
             <h2>{{ label }} vouchers</h2>
             <div class="head-right">
+                <!-- Table view options: density and visible columns -->
+                <v-tooltip location="top" :text="compact ? 'Comfortable rows' : 'Compact rows'">
+                    <template #activator="{ props: tip }">
+                        <v-btn
+                            v-bind="tip"
+                            class="view-btn"
+                            :icon="compact ? 'mdi-format-line-spacing' : 'mdi-format-align-justify'"
+                            variant="text"
+                            size="small"
+                            density="comfortable"
+                            :aria-pressed="compact"
+                            aria-label="Toggle compact rows"
+                            @click="compact = !compact"
+                        />
+                    </template>
+                </v-tooltip>
+
+                <v-menu :close-on-content-click="false" location="bottom end">
+                    <template #activator="{ props: menu }">
+                        <v-btn
+                            v-bind="menu"
+                            class="view-btn"
+                            icon="mdi-view-column-outline"
+                            variant="text"
+                            size="small"
+                            density="comfortable"
+                            aria-label="Choose visible columns"
+                        >
+                            <v-icon icon="mdi-view-column-outline" />
+                            <v-badge v-if="hiddenCount" :content="hiddenCount" color="primary" floating />
+                        </v-btn>
+                    </template>
+
+                    <v-card class="col-menu" elevation="6" rounded="lg">
+                        <div class="col-menu-title">Columns</div>
+                        <v-checkbox
+                            v-for="c in OPTIONAL_COLUMNS"
+                            :key="c.key"
+                            v-model="visible"
+                            :value="c.key"
+                            :label="c.title"
+                            color="primary"
+                            density="compact"
+                            hide-details
+                        />
+                        <div class="col-menu-foot">
+                            <v-btn
+                                class="text-none"
+                                variant="text"
+                                size="small"
+                                color="primary"
+                                @click="visible = OPTIONAL_COLUMNS.map((c) => c.key)"
+                            >
+                                Show all
+                            </v-btn>
+                        </div>
+                    </v-card>
+                </v-menu>
+
                 <v-btn
                     v-if="tabKey === 'release'"
                     class="text-none"
@@ -147,83 +228,79 @@ const info = computed(() => {
         </div>
 
         <!--
-            A cancelled row (only in the "Released and Cancelled" tab) shows a red "Cancelled" chip in
-            every column except #, Check number (not a column of this table), Document type and Office.
+            A cancelled row (only in the "Released and Cancelled" tab) is shown muted with a light red
+            tint and ONE "Cancelled" badge in the Status column. DV No., Document type and Check Number
+            keep their value (struck through); the other columns show a dash.
             Display only: the row data itself is not changed.
         -->
         <v-data-table
             class="vtable"
+            :class="{ compact }"
             :headers="headers"
             :items="numbered"
+            :row-props="rowProps"
             item-value="id"
             :page="current"
             :items-per-page="perPage"
             :mobile="false"
-            density="comfortable"
+            :density="compact ? 'compact' : 'comfortable'"
+            fixed-header
             hover
             @update:page="emit('update:page', $event)"
         >
             <template #item.dv_number="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    {{ item.dv_number }}
-                </v-chip>
+                <span v-if="item.is_cancelled" class="void">{{ item.dv_number }}</span>
                 <template v-else>{{ item.dv_number }}</template>
             </template>
 
             <template #item.date_check="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="dash" aria-label="Not applicable">&mdash;</span>
                 <template v-else>{{ item.date_check }}</template>
             </template>
 
             <template #item.particulars="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="dash" aria-label="Not applicable">&mdash;</span>
                 <template v-else>{{ item.particulars }}</template>
             </template>
 
             <template #item.document_type="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="void">{{ item.document_type || '—' }}</span>
                 <template v-else>{{ item.document_type }}</template>
             </template>
 
             <template #item.check_number="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="void">{{ item.check_number || '—' }}</span>
                 <template v-else>{{ item.check_number }}</template>
             </template>
 
             <template #item.amount="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="dash" aria-label="Not applicable">&mdash;</span>
                 <span v-else class="amount">&#8369;{{ money(item.amount) }}</span>
             </template>
 
             <template #item.payee_name="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="dash" aria-label="Not applicable">&mdash;</span>
                 <template v-else>{{ item.payee_name }}</template>
             </template>
 
             <template #item.payee_email="{ item }">
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <span v-if="item.is_cancelled" class="dash" aria-label="Not applicable">&mdash;</span>
                 <span v-else class="soft">{{ item.payee_email }}</span>
             </template>
 
             <template #item.actions="{ item }">
-                <!-- cancelled row: no buttons, only the chip -->
-                <v-chip v-if="item.is_cancelled" class="cancelled-chip" color="error" variant="tonal" size="small">
-                    Cancelled
-                </v-chip>
+                <!-- cancelled row: the only badge of the row, centered -->
+                <div v-if="item.is_cancelled" class="status-cell">
+                    <v-chip
+                        class="status-badge"
+                        color="error"
+                        variant="tonal"
+                        size="small"
+                        prepend-icon="mdi-close-circle"
+                    >
+                        Cancelled
+                    </v-chip>
+                </div>
 
                 <div v-else-if="action" class="act">
                     <v-btn
@@ -269,13 +346,25 @@ const info = computed(() => {
                     </v-tooltip>
                 </div>
 
-                <div v-else>
-                    <v-chip color="success" variant="tonal" size="small">Released</v-chip>
+                <!--
+                    released row: the badge stays in the middle column (same place as the Cancelled
+                    badge); the quiet "cancel" icon button sits in the right column.
+                -->
+                <div v-else class="status-cell">
+                    <v-chip
+                        class="status-badge"
+                        color="success"
+                        variant="tonal"
+                        size="small"
+                        prepend-icon="mdi-check-circle"
+                    >
+                        Released
+                    </v-chip>
+
                     <v-tooltip
                         v-if="canCancel"
                         location="top"
-                        :disabled="hasCheck(item)"
-                        :text="CANCEL_BLOCKED_TEXT"
+                        :text="hasCheck(item) ? 'Cancel voucher' : CANCEL_BLOCKED_TEXT"
                     >
                         <template #activator="{ props: tip }">
                             <span
@@ -284,16 +373,16 @@ const info = computed(() => {
                                 :class="{ blocked: !hasCheck(item) }"
                             >
                                 <v-btn
-                                    class="text-none"
-                                    color="primary"
-                                    variant="outlined"
-                                    rounded="lg"
-                                    block
+                                    class="cancel-icon"
+                                    icon="mdi-cancel"
+                                    color="error"
+                                    variant="text"
+                                    size="small"
+                                    density="comfortable"
+                                    aria-label="Cancel voucher"
                                     :disabled="busyId !== null || !hasCheck(item)"
                                     @click="onCancel(item)"
-                                >
-                                    Cancel voucher
-                                </v-btn>
+                                />
                             </span>
                         </template>
                     </v-tooltip>
@@ -394,6 +483,42 @@ const info = computed(() => {
     font-size: 13px;
 }
 
+/* density + columns buttons: quiet icon buttons */
+.view-btn {
+    color: var(--muted);
+}
+
+.view-btn:hover {
+    color: var(--navy);
+}
+
+.view-btn[aria-pressed='true'] {
+    color: var(--navy);
+}
+
+/* ----- Columns menu ----- */
+.col-menu {
+    min-width: 210px;
+    padding: 8px 14px 6px;
+    font-family: inherit;
+}
+
+.col-menu-title {
+    padding: 4px 0 2px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.col-menu-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 2px;
+    border-top: 1px solid var(--line);
+}
+
 /* ----- Table ----- */
 .vtable {
     background: transparent;
@@ -401,6 +526,11 @@ const info = computed(() => {
 
 .vtable :deep(table) {
     min-width: 1150px; /* the wrapper scrolls sideways on narrow screens */
+}
+
+/* the table scrolls inside the card, so the header stays visible (fixed-header) */
+.vtable :deep(.v-table__wrapper) {
+    max-height: 70vh;
 }
 
 .vtable :deep(thead th) {
@@ -422,12 +552,47 @@ const info = computed(() => {
     line-height: 1.5;
 }
 
+/* compact density */
+.vtable.compact :deep(.v-table__wrapper > table > tbody > tr > td) {
+    padding: 7px 12px;
+}
+
 .vtable :deep(tbody td:first-child) {
     color: var(--muted);
 }
 
 .vtable :deep(tbody tr:last-child td) {
     border-bottom: 0;
+}
+
+/* ----- Sticky Status / Action column (stays visible while the table scrolls sideways) ----- */
+.vtable :deep(.v-table__wrapper > table > thead > tr > th:last-child) {
+    position: sticky;
+    right: 0;
+    z-index: 4;
+    box-shadow: -8px 0 8px -8px rgba(20, 39, 78, 0.18);
+}
+
+.vtable :deep(.v-table__wrapper > table > tbody > tr > td:last-child) {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: #fff;
+    box-shadow: -8px 0 8px -8px rgba(20, 39, 78, 0.18);
+}
+
+.vtable :deep(.v-table__wrapper > table > tbody > tr:hover > td:last-child) {
+    background: #f9fbfe;
+}
+
+/* ----- Cancelled rows: muted, light red tint ----- */
+.vtable :deep(.v-table__wrapper > table > tbody > tr.row-cancelled > td) {
+    background: #fdf6f6;
+    color: var(--muted);
+}
+
+.vtable :deep(.v-table__wrapper > table > tbody > tr.row-cancelled:hover > td) {
+    background: #fbeeee;
 }
 
 .soft {
@@ -440,7 +605,18 @@ const info = computed(() => {
     font-variant-numeric: tabular-nums;
 }
 
-/* ----- Action column: the action button with "Cancel voucher" under it ----- */
+/* struck-through value of a cancelled row, and the dash for the empty columns */
+.void {
+    color: var(--muted);
+    text-decoration: line-through;
+    text-decoration-color: rgba(180, 35, 24, 0.55);
+}
+
+.dash {
+    color: #b4bdd2;
+}
+
+/* ----- Action column of the other tabs: the action button with "Cancel voucher" under it ----- */
 .act {
     display: flex;
     flex-direction: column;
@@ -464,9 +640,49 @@ const info = computed(() => {
     min-width: 100%;
 }
 
-/* ----- Cancelled rows: small red chip instead of the value ----- */
-.cancelled-chip {
+/* ----- Status column of the Released and Cancelled tab -----
+   Three columns: [ space | badge | icon button ]. The badge is always in the middle column,
+   so "Released" and "Cancelled" line up and stay centered; only Released rows have the icon. */
+.status-cell {
+    display: grid;
+    grid-template-columns: 32px auto 32px;
+    align-items: center;
+    justify-content: center;
+    column-gap: 8px;
+    min-height: 34px; /* Released and Cancelled rows get the same height */
+}
+
+.status-cell .status-badge {
+    grid-column: 2;
+    min-width: 104px;
+    justify-content: center;
     font-weight: 600;
+}
+
+.status-cell .cancel-wrap {
+    grid-column: 3;
+    justify-self: end;
+    width: auto;
+}
+
+/* quiet icon button: only the icon, a light red hover */
+.status-cell .cancel-wrap :deep(.v-btn.cancel-icon) {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 8px;
+    opacity: 0.7;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.status-cell .cancel-wrap :deep(.v-btn.cancel-icon:hover:not(.v-btn--disabled)) {
+    opacity: 1;
+    background: #fdeceb;
+}
+
+.status-cell .cancel-wrap :deep(.v-btn.cancel-icon.v-btn--disabled) {
+    opacity: 0.35;
 }
 
 /* ----- Empty states ----- */
@@ -521,11 +737,20 @@ const info = computed(() => {
     .pager {
         padding: 12px;
     }
+
+    .head-right {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .panel {
         animation: none;
+    }
+
+    .status-cell .cancel-wrap :deep(.v-btn.cancel-icon) {
+        transition: none;
     }
 }
 </style>
