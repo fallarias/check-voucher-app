@@ -14,7 +14,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'release', 'cancel', 'add-check', 'add-amount', 'export']);
+const emit = defineEmits(['update:page', 'act', 'release', 'cancel', 'add-check', 'add-amount', 'export', 'batch']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -23,6 +23,14 @@ const ACTIONS = {
     'to be advise': { label: 'Release Voucher', action: 'release' },
 };
 const action = computed(() => ACTIONS[props.tabKey] ?? null);
+
+// The batch button of the three working tabs (opens BatchStatusDialog.vue through the parent page)
+const BATCH_LABELS = {
+    waiting: 'Receive Batch',
+    received: 'Advise Batch',
+    'to be advise': 'Release Batch',
+};
+const batchLabel = computed(() => BATCH_LABELS[props.tabKey] ?? null);
 
 // "Release Voucher" opens the release dialog; the other buttons post right away
 function onAction(row) {
@@ -188,6 +196,18 @@ const info = computed(() => {
                     </v-card>
                 </v-menu>
 
+                <v-btn
+                    v-if="batchLabel"
+                    class="text-none"
+                    color="primary"
+                    variant="flat"
+                    rounded="lg"
+                    size="medium"
+                    prepend-icon="mdi-playlist-check"
+                    @click="emit('batch')"
+                >
+                    {{ batchLabel }}
+                </v-btn>
                 <v-btn
                     v-if="tabKey === 'release'"
                     class="text-none"

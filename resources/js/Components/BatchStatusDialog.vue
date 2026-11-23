@@ -1,0 +1,652 @@
+<script setup>
+import { computed, ref } from 'vue';
+import { useForm } from '@inertiajs/vue3';
+import Swal from 'sweetalert2';
+
+// Opened from EmployeeHomePage.vue with open(tabKey), tabKey = 'waiting' | 'received' | 'to be advise'.
+//   groups: the same `groups` prop the page gets ({ waiting: [], received: [], 'to be advise': [], release: [] }).
+//           Only the rows of the opened tab are used; cancelled rows are ignored.
+// Emits `moved` with the status key the vouchers moved to, so the page can show page 1 of that tab.
+// Saves with VoucherController@updateStatusBatch (route vouchers.status_batch).
+
+const props = defineProps({
+    groups: { type: Object, default: () => ({}) },
+});
+
+const emit = defineEmits(['moved']);
+
+// Per tab: what the batch does (same status change as the single-voucher button of that tab)
+const STEPS = {
+    waiting: { title: 'Receive batch', icon: 'mdi-inbox-arrow-down', verb: 'received', confirm: 'Receive Voucher', to: 'received' },
+    received: { title: 'Advise batch', icon: 'mdi-send', verb: 'advised', confirm: 'Advise Voucher', to: 'to be advise' },
+    'to be advise': { title: 'Release batch', icon: 'mdi-check-circle', verb: 'released', confirm: 'Release Voucher', to: 'release' },
+};
+
+const show = ref(false); // v-model of the <v-dialog>
+const isOpen = ref(false); // true from open() until the dialog has finished closing
+const tab = ref('waiting');
+const groupSelect = ref(null);
+
+const group = ref(null); // the chosen DV prefix
+const fromText = ref('');
+const toText = ref('');
+const skipText = ref('');
+
+// only used for `processing` and the server errors; the payload is built in submit()
+const form = useForm({ status: '', prefix: '', from: '', to: '', skip: [] });
+
+const step = computed(() => STEPS[tab.value] ?? STEPS.waiting);
+const plural = (n) => `${n} voucher${n === 1 ? '' : 's'}`;
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+/* ----- DV numbers -----
+   "150-2025-12-1-1" -> prefix "150-2025-12-1", last number 1. The last number is compared as an
+   integer, so 0058 equals 58. A DV number without "-digits" at the end has no group. */
+function parseDv(dv) {
+    const m = /^(.*)-(\d+)$/.exec(String(dv ?? '').trim());
+    if (!m) return null;
+
+    const num = Number(m[2]);
+    return Number.isSafeInteger(num) ? { prefix: m[1], num } : null;
+}
+
+const parsed = computed(() =>
+    (props.groups[tab.value] ?? [])
+        .filter((r) => !r.is_cancelled)
+        .map((row) => ({ row, ...parseDv(row.dv_number) }))
+        .filter((p) => p.prefix !== undefined),
+);
+
+const prefixes = computed(() =>
+    [...new Set(parsed.value.map((p) => p.prefix))].sort((a, b) => collator.compare(a, b)),
+);
+
+// vouchers of the chosen group, and the last numbers that exist in it
+const inGroup = computed(() => parsed.value.filter((p) => p.prefix === group.value));
+const numbers = computed(() => new Set(inGroup.value.map((p) => p.num)));
+
+// Smallest / biggest last number of the chosen group (compared as integers, so 101 > 12).
+// null until a group is picked. Used for the "Start: X" / "End: Y" texts and the placeholders.
+const minNumber = computed(() => (numbers.value.size ? Math.min(...numbers.value) : null));
+const maxNumber = computed(() => (numbers.value.size ? Math.max(...numbers.value) : null));
+
+const fromHint = computed(() => (minNumber.value !== null ? `Start: ${minNumber.value}` : 'Starting number'));
+const toHint = computed(() => (maxNumber.value !== null ? `End: ${maxNumber.value}` : 'Ending number'));
+const fromPlaceholder = computed(() => (minNumber.value !== null ? String(minNumber.value) : 'ex. 12'));
+const toPlaceholder = computed(() => (maxNumber.value !== null ? String(maxNumber.value) : 'ex. 50'));
+
+/* ----- Typed values ----- */
+const fromNum = computed(() => (fromText.value === '' ? null : Number(fromText.value)));
+const toNum = computed(() => (toText.value === '' ? null : Number(toText.value)));
+
+const fromError = computed(() =>
+    fromNum.value !== null && !numbers.value.has(fromNum.value) ? `Not on the list: ${fromText.value}` : '',
+);
+
+const toError = computed(() => {
+    if (toNum.value === null) return '';
+    if (!numbers.value.has(toNum.value)) return `Not on the list: ${toText.value}`;
+    if (fromNum.value !== null && fromNum.value > toNum.value) return 'Must be the same as or higher than From.';
+    return '';
+});
+
+// the range is known once both ends are typed and From <= To
+const rangeKnown = computed(
+    () => fromNum.value !== null && toNum.value !== null && fromNum.value <= toNum.value,
+);
+
+// "1, 2,6" -> [{ text: '1', num: 1 }, ...] (each number once)
+const skipTokens = computed(() => {
+    const seen = new Set();
+    const out = [];
+
+    for (const part of skipText.value.split(',')) {
+        const text = part.trim();
+        if (text === '') continue;
+
+        const num = Number(text);
+        if (!Number.isSafeInteger(num) || seen.has(num)) continue;
+
+        seen.add(num);
+        out.push({ text, num });
+    }
+
+    return out;
+});
+
+// not in the group's list, or outside From-To
+const badSkips = computed(() =>
+    skipTokens.value.filter(
+        (t) =>
+            !numbers.value.has(t.num) ||
+            (rangeKnown.value && (t.num < fromNum.value || t.num > toNum.value)),
+    ),
+);
+
+const skipError = computed(() =>
+    badSkips.value.length ? `Not on the list: ${badSkips.value.map((t) => t.text).join(', ')}` : '',
+);
+
+const skipSet = computed(() => new Set(skipTokens.value.map((t) => t.num)));
+
+/* ----- What will happen ----- */
+const ready = computed(
+    () =>
+        group.value !== null &&
+        fromNum.value !== null &&
+        toNum.value !== null &&
+        !fromError.value &&
+        !toError.value &&
+        !skipError.value,
+);
+
+const inRange = computed(() =>
+    ready.value ? inGroup.value.filter((p) => p.num >= fromNum.value && p.num <= toNum.value) : [],
+);
+const toProcess = computed(() => inRange.value.filter((p) => !skipSet.value.has(p.num)));
+const skippedCount = computed(() => inRange.value.length - toProcess.value.length);
+
+const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
+
+// A voucher can only be released when it already has a check number (same rule as the single Release)
+const missingCheck = computed(() =>
+    tab.value === 'to be advise' ? toProcess.value.filter((p) => !hasCheck(p.row)) : [],
+);
+
+const checkMessage = computed(() => {
+    if (!missingCheck.value.length) return '';
+
+    const list = missingCheck.value.slice(0, 5).map((p) => p.row.dv_number);
+    const more = missingCheck.value.length - list.length;
+
+    return `No check number on ${list.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Add a check number first, or skip them.`;
+});
+
+const summary = computed(() => {
+    if (!ready.value) return '';
+    if (toProcess.value.length === 0) return 'No vouchers to process.';
+
+    return `${plural(toProcess.value.length)} will be ${step.value.verb}${
+        skippedCount.value ? `, ${skippedCount.value} skipped` : ''
+    }`;
+});
+
+const canSubmit = computed(
+    () => ready.value && toProcess.value.length > 0 && missingCheck.value.length === 0 && !form.processing,
+);
+
+// A refused save (someone else moved a voucher) is shown on top of the dialog
+const banner = computed(() => Object.values(form.errors)[0] || '');
+
+/* ----- Typing ----- */
+// Keeps only the allowed characters and puts the cursor back where it was
+function clean(input, pattern, maxLength) {
+    const kept = input.value.replace(pattern, '').slice(0, maxLength);
+
+    if (input.value !== kept) {
+        const before = input.value.slice(0, input.selectionStart ?? input.value.length).replace(pattern, '').length;
+        const pos = Math.min(before, kept.length);
+
+        input.value = kept;
+        try {
+            input.setSelectionRange(pos, pos);
+        } catch {
+            /* not supported: the cursor stays where the browser puts it */
+        }
+    }
+
+    return kept;
+}
+
+function onNumberInput(which, e) {
+    const digits = clean(e.target, /\D/g, 12);
+
+    if (which === 'from') fromText.value = digits;
+    else toText.value = digits;
+
+    form.clearErrors();
+}
+
+function onSkipInput(e) {
+    skipText.value = clean(e.target, /[^\d,]/g, 2000);
+    form.clearErrors();
+}
+
+function onGroupChange(value) {
+    group.value = value ?? null;
+    fromText.value = '';
+    toText.value = '';
+    skipText.value = '';
+    form.clearErrors();
+}
+
+/* ----- Save ----- */
+function submit() {
+    if (!canSubmit.value) return;
+
+    form.clearErrors();
+
+    const count = toProcess.value.length;
+    const { verb, to } = step.value;
+    const payload = {
+        status: tab.value,
+        prefix: group.value,
+        from: fromNum.value,
+        to: toNum.value,
+        skip: skipTokens.value.map((t) => t.num),
+    };
+
+    form
+        .transform(() => payload)
+        .post(route('vouchers.status_batch'), {
+            preserveScroll: true,
+            preserveState: true,
+            only: ['groups'],
+            onSuccess: () => {
+                emit('moved', to);
+                close();
+                Swal.fire({
+                    title: 'Done',
+                    text: `${plural(count)} ${verb}.`,
+                    icon: 'success',
+                    iconColor: '#23805a',
+                    backdrop: 'rgba(13, 27, 56, 0.3)',
+                    timer: 2500,
+                    timerProgressBar: true,
+                    showConfirmButton: false,
+                    customClass: { popup: 'swal-rounded' },
+                });
+            },
+        });
+}
+
+/* ----- Open / close the <v-dialog> (v-model="show") ----- */
+function reset() {
+    group.value = null;
+    fromText.value = '';
+    toText.value = '';
+    skipText.value = '';
+    form.reset();
+    form.clearErrors();
+}
+
+function open(tabKey) {
+    tab.value = STEPS[tabKey] ? tabKey : 'waiting';
+    reset();
+
+    isOpen.value = true;
+    show.value = true;
+}
+
+function close() {
+    show.value = false;
+}
+
+function onEntered() {
+    groupSelect.value?.focus();
+}
+
+// runs after the dialog has finished closing (Cancel or after a successful save)
+function onClosed() {
+    isOpen.value = false;
+    reset();
+}
+
+// the page pauses its auto-refresh while isOpen is true
+defineExpose({ open, isOpen });
+</script>
+
+<template>
+    <v-dialog
+        v-model="show"
+        persistent
+        max-width="500"
+        scrim="#0d1b38"
+        opacity="0.55"
+        @after-enter="onEntered"
+        @after-leave="onClosed"
+    >
+        <v-card class="popup-card" rounded="xl">
+            <form @submit.prevent="submit" autocomplete="off" novalidate>
+                <div class="popup-head">
+                    <h3 id="batch-title">
+                        <v-icon :icon="step.icon" size="30" class="title-icon" />
+                        {{ step.title }}
+                    </h3>
+                    <p>
+                        Pick a DV group, type the first and last number, and skip the ones that should stay.
+                    </p>
+                </div>
+
+                <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
+
+                <v-defaults-provider
+                    :defaults="{
+                        VTextField: {
+                            variant: 'outlined',
+                            density: 'compact',
+                            rounded: 'lg',
+                            color: '#14274e',
+                            hideDetails: true,
+                        },
+                        VSelect: {
+                            variant: 'outlined',
+                            density: 'compact',
+                            rounded: 'lg',
+                            color: '#14274e',
+                            hideDetails: true,
+                        },
+                        VBtn: { color: '#14274e', variant: 'flat', rounded: 'lg' },
+                    }"
+                >
+                    <div class="fld">
+                        <label for="batch-group">DV Group</label>
+                        <v-select
+                            id="batch-group"
+                            ref="groupSelect"
+                            :model-value="group"
+                            :items="prefixes"
+                            :disabled="prefixes.length === 0"
+                            placeholder="Select a DV group"
+                            persistent-placeholder
+                            aria-label="DV Group"
+                            @update:model-value="onGroupChange"
+                        />
+                        <small v-if="prefixes.length === 0" class="hint">
+                            No vouchers with a DV number are in this tab.
+                        </small>
+                    </div>
+
+                    <div class="two">
+                        <div class="fld">
+                            <label for="batch-from">From</label>
+                            <v-text-field
+                                id="batch-from"
+                                :model-value="fromText"
+                                :disabled="group === null"
+                                :error="!!fromError"
+                                inputmode="numeric"
+                                maxlength="12"
+                                :placeholder="fromPlaceholder"
+                                aria-label="From"
+                                @input="onNumberInput('from', $event)"
+                            />
+                            <small v-if="fromError" class="field-error">{{ fromError }}</small>
+                            <small v-else class="hint">{{ fromHint }}</small>
+                        </div>
+
+                        <div class="fld">
+                            <label for="batch-to">To</label>
+                            <v-text-field
+                                id="batch-to"
+                                :model-value="toText"
+                                :disabled="group === null"
+                                :error="!!toError"
+                                inputmode="numeric"
+                                maxlength="12"
+                                :placeholder="toPlaceholder"
+                                aria-label="To"
+                                @input="onNumberInput('to', $event)"
+                            />
+                            <small v-if="toError" class="field-error">{{ toError }}</small>
+                            <small v-else class="hint">{{ toHint }}</small>
+                        </div>
+                    </div>
+
+                    <div class="fld">
+                        <label for="batch-skip">Skip vouchers</label>
+                        <v-text-field
+                            id="batch-skip"
+                            :class="{ 'skip-bad': !!skipError }"
+                            :model-value="skipText"
+                            :disabled="group === null"
+                            :error="!!skipError"
+                            inputmode="numeric"
+                            placeholder="ex. 1,2,6,8,12,15"
+                            aria-label="Skip vouchers"
+                            @input="onSkipInput"
+                        />
+                        <small v-if="skipError" class="field-error">{{ skipError }}</small>
+                        <small v-else class="hint">Last numbers separated by commas (optional)</small>
+                    </div>
+
+                    <p v-if="checkMessage" class="field-error block" role="alert">{{ checkMessage }}</p>
+                    <p v-else-if="summary" class="summary" role="status">{{ summary }}</p>
+
+                    <div class="popup-actions">
+                        <v-btn class="btn-cancel text-none" type="button" variant="outlined" @click="close">
+                            Cancel
+                        </v-btn>
+                        <v-btn class="btn-go text-none" type="submit" :disabled="!canSubmit">
+                            {{ form.processing ? 'Saving…' : step.confirm }}
+                        </v-btn>
+                    </div>
+                </v-defaults-provider>
+            </form>
+        </v-card>
+    </v-dialog>
+</template>
+
+<style scoped>
+/* v-dialog moves its content outside .page, so the colors are defined here on the card
+   (same variables and values as AmountDialog.vue / CancelVoucherDialog.vue). */
+.popup-card {
+    --navy: #14274e;
+    --ink: #1c2540;
+    --muted: #6b7694;
+    --line: #e4e8f0;
+    --gold: #d4a53a;
+    --danger: #b42318;
+    --danger-soft: #fdeceb;
+
+    padding: 26px;
+    overflow-y: auto;
+    background: #fff;
+    color: var(--ink);
+    border-top: 4px solid var(--gold);
+    box-shadow: 0 24px 60px rgba(5, 12, 30, 0.4);
+    font-family: 'Public Sans', 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+
+.popup-card,
+.popup-card * {
+    box-sizing: border-box;
+}
+
+.popup-head {
+    margin-bottom: 18px;
+}
+
+.popup-head h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 18px;
+}
+
+.title-icon {
+    color: var(--navy);
+}
+
+.popup-head p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.banner {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    border: 1px solid #f5c2be;
+    border-radius: 10px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-weight: 500;
+}
+
+.fld {
+    margin-bottom: 14px;
+    min-width: 0;
+}
+
+.fld label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+}
+
+/* ----- v-select / v-text-field: one navy border on focus, nothing else (same as AmountDialog) ----- */
+.popup-card :deep(.v-input) {
+    --ps-border: #cfd6e4;
+    --ps-border-hover: #aeb8cf;
+    --ps-border-focus: #14274e;
+    --ps-glow: transparent;
+}
+
+.popup-card :deep(.v-field) {
+    background: #fff;
+    color: var(--ink);
+    font-size: 14px;
+}
+
+.popup-card :deep(.v-select .v-field) {
+    height: 48px;
+    min-height: 48px;
+}
+
+.popup-card :deep(.v-select .v-field__field) {
+    height: 100%;
+    min-height: 0;
+    align-items: center;
+}
+
+.popup-card :deep(.v-select .v-field__input) {
+    height: 100%;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    align-items: center;
+}
+
+.popup-card :deep(.v-select .v-field__input input) {
+    height: 100%;
+    padding: 10;
+}
+
+.popup-card :deep(.v-field--variant-outlined.v-field--focused) {
+    border-color: #14274e;
+    box-shadow: none;
+}
+
+.popup-card :deep(.v-field--variant-outlined.v-field--error) {
+    border-color: var(--danger);
+}
+
+.popup-card :deep(.v-field input),
+.popup-card :deep(.v-field input:focus),
+.popup-card :deep(.v-field input:focus-visible) {
+    border: 0;
+    border-color: transparent;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    font-variant-numeric: tabular-nums;
+}
+
+.popup-card :deep(.v-field__input input::placeholder) {
+    color: #9aa3b8;
+    opacity: 1;
+}
+
+/* disabled: the light gray box with normal-size text, not Vuetify's faded look */
+.popup-card :deep(.v-field--disabled) {
+    opacity: 1;
+    background: #f3f5fa;
+    color: var(--muted);
+    cursor: not-allowed;
+}
+
+/* the whole skip text turns red while a number is not on the list */
+.popup-card .skip-bad :deep(input),
+.popup-card .skip-bad :deep(input:focus) {
+    color: var(--danger);
+}
+
+.hint {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.field-error {
+    display: block;
+    margin-top: 4px;
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.field-error.block {
+    margin: 0 0 8px;
+}
+
+.summary {
+    margin: 0 0 4px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: #eef1f6;
+    color: var(--navy);
+    font-weight: 600;
+}
+
+/* ----- Footer ----- */
+.popup-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.popup-actions .v-btn {
+    font-weight: 600;
+    letter-spacing: normal;
+    white-space: nowrap;
+}
+
+.popup-actions .btn-cancel {
+    background: #fff;
+    color: var(--navy);
+    border-color: #cfd6e4;
+}
+
+/* keep the faded navy look of the old disabled button (Vuetify would turn it grey) */
+.popup-actions .btn-go.v-btn--disabled {
+    background: var(--navy);
+    color: #fff;
+    opacity: 0.5;
+}
+
+@media (max-width: 640px) {
+    .popup-card {
+        padding: 18px;
+    }
+
+    .two {
+        grid-template-columns: 1fr;
+    }
+}
+</style>

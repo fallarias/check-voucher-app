@@ -171,6 +171,13 @@ class VoucherController extends Controller
         'release' => ['from' => 'to be advise', 'to' => 'release'],
     ];
 
+    /** Batch buttons: the status of the tab => the single-voucher action whose step it repeats. */
+    private const BATCH_ACTIONS = [
+        'waiting'      => 'receive',
+        'received'     => 'advise',
+        'to be advise' => 'release',
+    ];
+
     /** Vouchers in these statuses can get a check number (Processing + To Be Advise). */
     private const CHECKABLE_STATUSES = ['received', 'to be advise'];
 
@@ -288,6 +295,156 @@ class VoucherController extends Controller
                     ->send(new VoucherReleased($updated, 'release'));
             } catch (Throwable $e) {
                 report($e); // a failed email must not undo the release
+            }
+        }
+
+        return redirect()->route('display.employee_homepage');
+    }
+
+    /**
+     * Moves many vouchers one step at once (Receive Batch / Advise Batch / Release Batch).
+     * Payload:
+     *   status  the status of the tab: waiting | received | to be advise
+     *   prefix  the DV group = everything before the last number ("150-2025-12-1-1" -> "150-2025-12-1")
+     *   from    first last number of the range (integer, so 0058 = 58)
+     *   to      last last number of the range (included)
+     *   skip    last numbers left out of the range (optional)
+     *
+     * Same status change, audit log and security log as updateStatus() for each voucher, and the same
+     * release email. Everything is checked again here; if anything is wrong nothing is written and the
+     * errors come back keyed from / to / skip / batch (the dialog shows them).
+     * Release: every voucher must already have a check number (the single Release dialog asks for it;
+     * a batch cannot), otherwise the whole batch is refused.
+     */
+    public function updateStatusBatch(Request $request)
+    {
+        $data = $request->validate([
+            'status' => ['required', Rule::in(array_keys(self::BATCH_ACTIONS))],
+            'prefix' => ['required', 'string', 'max:255'],
+            'from'   => ['required', 'regex:/^\d{1,12}$/'],
+            'to'     => ['required', 'regex:/^\d{1,12}$/'],
+            'skip'   => ['nullable', 'array', 'max:5000'],
+            'skip.*' => ['regex:/^\d{1,12}$/'],
+        ], [
+            'status.in'      => 'This tab cannot be processed in a batch.',
+            'prefix.required' => 'Please select a DV group.',
+            'from.required'  => 'Please type the starting number.',
+            'from.regex'     => 'The starting number must be digits only.',
+            'to.required'    => 'Please type the ending number.',
+            'to.regex'       => 'The ending number must be digits only.',
+            'skip.*.regex'   => 'Skip numbers must be digits only.',
+        ]);
+
+        $step   = self::TRANSITIONS[self::BATCH_ACTIONS[$data['status']]];
+        $userId = $request->user()->id;
+
+        $prefix = trim($data['prefix']);
+        $from   = (int) $data['from'];
+        $to     = (int) $data['to'];
+        $skip   = array_values(array_unique(array_map('intval', $data['skip'] ?? [])));
+
+        $moved = DB::transaction(function () use ($step, $userId, $prefix, $from, $to, $skip) {
+            // Lock every candidate so nobody else can move them while we check
+            $candidates = Vouchers::where('status', $step['from'])
+                ->where($this->notCancelled())
+                ->where('dv_number', 'like', addcslashes($prefix, '\\%_') . '-%')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            // last number => vouchers of this exact group (same rule as the dialog: the last "-digits")
+            $byNumber = [];
+            foreach ($candidates as $voucher) {
+                if (
+                    preg_match('/^(.*)-(\d+)$/', trim((string) $voucher->dv_number), $m)
+                    && mb_strtolower($m[1]) === mb_strtolower($prefix)
+                ) {
+                    $byNumber[(int) $m[2]][] = $voucher;
+                }
+            }
+
+            $errors = [];
+
+            if (! $byNumber) {
+                $errors['batch'] = 'No vouchers with this status are in that DV group. The list has been refreshed.';
+            } else {
+                if (! isset($byNumber[$from])) {
+                    $errors['from'] = "Starting number {$from} is not on the list.";
+                }
+
+                if (! isset($byNumber[$to])) {
+                    $errors['to'] = "Ending number {$to} is not on the list.";
+                } elseif ($from > $to) {
+                    $errors['to'] = 'The ending number must be the same as or higher than the starting number.';
+                }
+
+                $badSkips = array_filter(
+                    $skip,
+                    fn (int $n) => ! isset($byNumber[$n]) || $n < $from || $n > $to
+                );
+
+                if ($badSkips) {
+                    $errors['skip'] = 'Not on the list: ' . implode(', ', $badSkips);
+                }
+            }
+
+            if ($errors) {
+                throw ValidationException::withMessages($errors); // nothing has been written yet
+            }
+
+            ksort($byNumber);
+
+            $selected = [];
+            foreach ($byNumber as $number => $vouchers) {
+                if ($number >= $from && $number <= $to && ! in_array($number, $skip, true)) {
+                    array_push($selected, ...$vouchers);
+                }
+            }
+
+            if (! $selected) {
+                throw ValidationException::withMessages([
+                    'batch' => 'There are no vouchers left to process.',
+                ]);
+            }
+
+            // The single Release asks for a check number when there is none; a batch cannot, so it refuses
+            if ($step['to'] === 'release') {
+                $missing = collect($selected)
+                    ->filter(fn (Vouchers $v) => trim((string) $v->check_number) === '')
+                    ->pluck('dv_number');
+
+                if ($missing->isNotEmpty()) {
+                    throw ValidationException::withMessages([
+                        'batch' => 'No check number on ' . $missing->take(5)->implode(', ')
+                            . ($missing->count() > 5 ? ' and ' . ($missing->count() - 5) . ' more' : '')
+                            . '. Add a check number first, or skip them.',
+                    ]);
+                }
+            }
+
+            foreach ($selected as $voucher) {
+                $voucher->update(['status' => $step['to']]); // updated_at is set automatically
+
+                // Same audit log + security log entries as the single button (inside the transaction)
+                $this->logStatusChange($voucher, $step['from'], $step['to'], $userId);
+            }
+
+            return $selected;
+        });
+
+        // Emails go last, after the data is safely saved (same as the single release)
+        if ($step['to'] === 'release') {
+            foreach ($moved as $voucher) {
+                if (! filter_var($voucher->payee_email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+
+                try {
+                    Mail::to(new Address($voucher->payee_email, Names::title($voucher->payee_name)))
+                        ->send(new VoucherReleased($voucher, 'release'));
+                } catch (Throwable $e) {
+                    report($e); // a failed email must not undo the release
+                }
             }
         }
 

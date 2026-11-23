@@ -7,6 +7,7 @@ import AmountDialog from '@/Components/AmountDialog.vue';
 import ReleaseDialog from '@/Components/ReleaseDialog.vue';
 import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
+import BatchStatusDialog from '@/Components/BatchStatusDialog.vue';
 
 // Props from PageController@employee_homepage_display:
 //   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
@@ -264,6 +265,18 @@ watch(
     },
 );
 
+/* ----- Batch dialog ("Receive Batch" / "Advise Batch" / "Release Batch" buttons) ----- */
+const batchDialog = ref(null);
+
+function openBatchDialog() {
+    batchDialog.value?.open(active.value);
+}
+
+// after a successful batch: show page 1 of the tab the vouchers moved to
+function onBatchMoved(tabKey) {
+    if (tabKey in pages) pages[tabKey] = 1;
+}
+
 /* ----- Excel export dialog ("Export Excel" button of the Released tab) ----- */
 const exportDialog = ref(null);
 
@@ -287,6 +300,7 @@ function refresh() {
         amountDialog.value?.isOpen ||
         releaseDialog.value?.isOpen ||
         cancelDialog.value?.isOpen ||
+        batchDialog.value?.isOpen ||
         exportDialog.value?.isOpen
     ) {
         return;
@@ -442,6 +456,7 @@ onBeforeUnmount(() => {
                 @cancel="openCancelDialog"
                 @add-check="openCheckDialog"
                 @add-amount="openAmountDialog"
+                @batch="openBatchDialog"
                 @export="openExportDialog"
             />
 
@@ -456,6 +471,9 @@ onBeforeUnmount(() => {
 
             <!-- v-dialog; opened from the "Cancel voucher" button -->
             <CancelVoucherDialog ref="cancelDialog" />
+
+            <!-- v-dialog; opened from the "Receive Batch" / "Advise Batch" / "Release Batch" buttons -->
+            <BatchStatusDialog ref="batchDialog" :groups="groups" @moved="onBatchMoved" />
 
             <!-- v-dialog; opened from the "Export Excel" button of the Released tab -->
             <ExportReportDialog ref="exportDialog" :doc-types="docTypes" />
