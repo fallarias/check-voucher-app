@@ -3,12 +3,22 @@ import { ref } from 'vue';
 import GuestLayout from '@/Layouts/GuestLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 
-defineProps({
+// demoAccounts / demoPassword are filled by AuthenticatedSessionController@create ONLY when
+// APP_ENV is "local". Anywhere else the list is empty, the password is null and nothing extra shows.
+const props = defineProps({
     canResetPassword: {
         type: Boolean,
     },
     status: {
         type: String,
+    },
+    demoAccounts: {
+        type: Array, // { name, role, email }[]
+        default: () => [],
+    },
+    demoPassword: {
+        type: String,
+        default: null,
     },
 });
 
@@ -25,6 +35,28 @@ const submit = () => {
         onFinish: () => form.reset('password'),
     });
 };
+
+/* ----- Demo accounts (local only) -----
+   Clicking a row only FILLS the form. It never signs in: the user presses Sign in.
+   When there is no demo password, only the email is filled. */
+const pick = (account) => {
+    form.email = account.email;
+
+    if (props.demoPassword) {
+        form.password = props.demoPassword;
+    }
+};
+
+const isPicked = (account) =>
+    String(form.email ?? '').trim().toLowerCase() === String(account.email).toLowerCase();
+
+// "Maria Santos" -> "MS"
+const initials = (s) => {
+    const parts = String(s).trim().split(/[\s@._-]+/).filter(Boolean);
+    return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '?';
+};
+
+const isAdminRole = (role) => String(role).toLowerCase() === 'admin';
 </script>
 
 <template>
@@ -96,6 +128,46 @@ const submit = () => {
 
         <!-- Change 'display.check_login' to the name of your voucher form route -->
         <Link :href="route('display.check_login')" class="alt">Submit a voucher</Link>
+
+        <!-- Demo list: the slot is only passed when the server sent accounts (APP_ENV=local) -->
+        <template v-if="demoAccounts.length" #aside>
+            <section aria-labelledby="demo-title">
+                <h2 id="demo-title">Employee Accounts</h2>
+                <p class="aside-sub">
+                    {{
+                        demoPassword
+                            ? 'Click an account to fill in its email and the demo password, then press Sign in.'
+                            : 'Click an account to fill in its email, then type the password.'
+                    }}
+                </p>
+
+                <ul class="accounts">
+                    <li v-for="a in demoAccounts" :key="a.email">
+                        <button
+                            type="button"
+                            class="account"
+                            :class="{ picked: isPicked(a) }"
+                            @click="pick(a)"
+                        >
+                            <span class="avatar" aria-hidden="true">{{ initials(a.name || a.email) }}</span>
+                            <span class="who">
+                                <span class="line">
+                                    <strong>{{ a.name }}</strong>
+                                    <span
+                                        v-if="a.role"
+                                        class="role"
+                                        :class="isAdminRole(a.role) ? 'role-admin' : 'role-staff'"
+                                    >
+                                        {{ a.role }}
+                                    </span>
+                                </span>
+                                <small>{{ a.email }}</small>
+                            </span>
+                        </button>
+                    </li>
+                </ul>
+            </section>
+        </template>
     </GuestLayout>
 </template>
 
@@ -310,5 +382,121 @@ input[type='password']:focus {
 .alt:focus-visible {
     outline: 3px solid var(--gold);
     outline-offset: 2px;
+}
+
+/* ----- Demo accounts list (local only) ----- */
+h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.aside-sub {
+    margin: 4px 0 14px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.accounts {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 2px; /* room for the focus outline inside the scroll box */
+    max-height: 340px;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.account {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.account:hover {
+    border-color: var(--navy);
+    background: #f9fbfe;
+}
+
+.account.picked {
+    border-color: var(--navy);
+    background: #eef1f6;
+    box-shadow: 0 0 0 1px var(--navy);
+}
+
+.account:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--navy);
+    color: var(--gold);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.who {
+    flex: 1;
+    min-width: 0;
+}
+
+.who .line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.who strong {
+    overflow-wrap: anywhere;
+}
+
+.who small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.role {
+    padding: 1px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.role-admin {
+    background: #fdf3e0;
+    color: #9a6200;
+}
+
+.role-staff {
+    background: #e6effb;
+    color: #1e4fb3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .account {
+        transition: none;
+    }
 }
 </style>
