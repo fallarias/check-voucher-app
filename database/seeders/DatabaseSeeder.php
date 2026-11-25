@@ -5,6 +5,8 @@ namespace Database\Seeders;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -24,11 +26,18 @@ class DatabaseSeeder extends Seeder
             'status' => 'Active',
         ]);
 
-        User::factory()->create([
-            'name' => 'Chris Lloyd Fallaria',
-            'email' => 'chrisl@gmail.com',
-            'role' => 'Employee',
-            'status' => 'Active',
-        ]);
+        $names = [
+            'Roldan T. Aceitunas', 'Mary Grace E. Hollesca', 'Glenda S. Azogue'
+        ];
+
+        foreach ($names as $name) {
+            User::forceCreate([
+                'name'           => $name,
+                'email'          => Str::slug($name, '.') . '@gmail.com',
+                'password'       => Hash::make('CheckVoucherSystem'),
+                'role'           => 'Employee',
+                'account_status' => 'active', // mix of both
+            ]);
+        }
     }
 }
