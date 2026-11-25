@@ -83,9 +83,13 @@ const fromError = computed(() =>
     fromNum.value !== null && !numbers.value.has(fromNum.value) ? `Not on the list: ${fromText.value}` : '',
 );
 
+// To only has to be inside the range: From <= To <= the last number of the group.
+// It does NOT have to be a voucher that exists (numbers in the middle can be missing).
 const toError = computed(() => {
     if (toNum.value === null) return '';
-    if (!numbers.value.has(toNum.value)) return `Not on the list: ${toText.value}`;
+    if (maxNumber.value !== null && toNum.value > maxNumber.value) {
+        return `Should not be greater than ${maxNumber.value}`;
+    }
     if (fromNum.value !== null && fromNum.value > toNum.value) return 'Must be the same as or higher than From.';
     return '';
 });
@@ -140,6 +144,7 @@ const ready = computed(
         !skipError.value,
 );
 
+// Both ends included: every voucher that exists from From up to To
 const inRange = computed(() =>
     ready.value ? inGroup.value.filter((p) => p.num >= fromNum.value && p.num <= toNum.value) : [],
 );

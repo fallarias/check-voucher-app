@@ -306,8 +306,9 @@ class VoucherController extends Controller
      * Payload:
      *   status  the status of the tab: waiting | received | to be advise
      *   prefix  the DV group = everything before the last number ("150-2025-12-1-1" -> "150-2025-12-1")
-     *   from    first last number of the range (integer, so 0058 = 58)
-     *   to      last last number of the range (included)
+     *   from    first last number of the range (integer, so 0058 = 58); must be a voucher on the list
+     *   to      last last number of the range (included). It only has to be between from and the
+     *           highest number of the group; numbers in the middle can be missing from the list.
      *   skip    last numbers left out of the range (optional)
      *
      * Same status change, audit log and security log as updateStatus() for each voucher, and the same
@@ -368,12 +369,15 @@ class VoucherController extends Controller
             if (! $byNumber) {
                 $errors['batch'] = 'No vouchers with this status are in that DV group. The list has been refreshed.';
             } else {
+                $last = max(array_keys($byNumber)); // the highest number of the group (the "End" number)
+
                 if (! isset($byNumber[$from])) {
                     $errors['from'] = "Starting number {$from} is not on the list.";
                 }
 
-                if (! isset($byNumber[$to])) {
-                    $errors['to'] = "Ending number {$to} is not on the list.";
+                // To does not have to be a voucher that exists: it only has to stay inside the range
+                if ($to > $last) {
+                    $errors['to'] = "Should not be greater than {$last}";
                 } elseif ($from > $to) {
                     $errors['to'] = 'The ending number must be the same as or higher than the starting number.';
                 }
@@ -394,6 +398,7 @@ class VoucherController extends Controller
 
             ksort($byNumber);
 
+            // Both ends included: every voucher that exists from $from up to $to, minus the skipped ones
             $selected = [];
             foreach ($byNumber as $number => $vouchers) {
                 if ($number >= $from && $number <= $to && ! in_array($number, $skip, true)) {
