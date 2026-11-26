@@ -1,24 +1,35 @@
 <script setup>
-import { computed, onBeforeUnmount, watch } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { router, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
 import Swal from 'sweetalert2';
 
-// Props from Admin\VoucherLogController@index:
+// Props from PageController@admin_voucher_logs_display (paged and searched on the server):
 //   pipeline: { key, label, hint, count, total }[]
-//   logs:     { id, voucher_id, name, role, message, type, particulars, date, ago, duration }[]
+//   logs:     the rows of the CURRENT page only:
+//             { id, voucher_id, name, role, message, type, particulars, date, ago, duration }[]
+//   meta:     { total, current_page, per_page, last_page, from, to, overall }
+//             total = rows matching the search, overall = all rows (no search)
+//   applied:  { search, per_page }  what the server used for this page
 //   today:    string
 const props = defineProps({
     pipeline: { type: Array, default: () => [] },
     logs: { type: Array, default: () => [] },
+    meta: {
+        type: Object,
+        default: () => ({ total: 0, current_page: 1, per_page: 10, last_page: 1, from: null, to: null, overall: 0 }),
+    },
+    applied: { type: Object, default: () => ({ search: '', per_page: 10 }) },
     today: { type: String, default: '' },
 });
 
 // sessionStorage key of the saved search text + rows per page (used by useListFilters)
 const FILTERS_KEY = 'logFilters';
 
-const { filters, searchBox, page, matchesTerms, paginate } = useListFilters(FILTERS_KEY);
+// filters.query / filters.perPage are remembered while this browser tab stays open;
+// searchBox is what is typed. (The browser-side filtering helpers of the composable are not used any more.)
+const { filters, searchBox } = useListFilters(FILTERS_KEY);
 
 // Leaving the page (logout, another page): forget the saved search text, keep rows per page
 function forgetSearch() {
@@ -31,8 +42,83 @@ function forgetSearch() {
     }
 }
 
-// This page has no tabs, so the search is only cleared when the page is left
-onBeforeUnmount(forgetSearch);
+/* ----- Asking the server for a page -----
+   Same page, same component: Inertia keeps this component alive (preserveState), keeps the scroll
+   position and replaces the history entry, so paging and typing do not fill the Back button.
+   Only the props that change are reloaded (the summary cards are not). */
+function visit({ page, perPage, search }) {
+    const params = { page, per_page: perPage };
+    if (search) params.search = search;
+
+    router.get(route('display.admin_voucher_logs'), params, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+        only: ['logs', 'meta', 'applied'],
+    });
+}
+
+// Page or rows-per-page changed in the table / pager: keep the search the server is showing
+function goTo({ page, perPage }) {
+    visit({ page, perPage, search: props.applied.search });
+}
+
+// v-data-table-server also reports its own state when it starts and when props change;
+// only a real difference from what the server sent is a request
+function onOptions(options) {
+    if (options.page === props.meta.current_page && options.itemsPerPage === props.meta.per_page) return;
+
+    goTo({ page: options.page, perPage: options.itemsPerPage });
+}
+
+function onPage(p) {
+    if (p === props.meta.current_page) return;
+
+    goTo({ page: p, perPage: props.meta.per_page });
+}
+
+/* ----- Search: about 300 ms after the last key press, always back to page 1 ----- */
+let searchTimer;
+
+watch(searchBox, (typed) => {
+    clearTimeout(searchTimer);
+
+    searchTimer = setTimeout(() => {
+        const q = String(typed ?? '').trim();
+        if (q === props.applied.search) return;
+
+        visit({ page: 1, perPage: filters.perPage, search: q });
+    }, 300);
+});
+
+// The search field can send null when it is cleared; the composable expects a string
+const onSearch = (v) => (searchBox.value = v ?? '');
+
+// Rows per page changed in the toolbar: back to page 1
+watch(
+    () => filters.perPage,
+    (n) => {
+        if (n === props.meta.per_page) return;
+
+        visit({ page: 1, perPage: n, search: props.applied.search });
+    },
+);
+
+// A fresh visit (or F5) arrives with what the URL says. If the remembered search / rows per page of this
+// tab are different (for example the saved rows per page, with a plain URL), ask the server for them.
+// With F5 on a page that has a search, both are equal, so the page you are on stays.
+onMounted(() => {
+    if (filters.query !== props.applied.search || filters.perPage !== props.meta.per_page) {
+        visit({ page: 1, perPage: filters.perPage, search: filters.query });
+    }
+});
+
+onBeforeUnmount(() => {
+    clearTimeout(searchTimer);
+
+    // This page has no tabs, so the search is only cleared when the page is left
+    forgetSearch();
+});
 
 // One accent color per stage (the keys are the voucher statuses)
 const TONES = {
@@ -64,35 +150,8 @@ function badgeClass(type) {
 const money = (n) =>
     Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const rows = computed(() =>
-    props.logs.map((l) => ({
-        ...l,
-        text: [l.name, l.message, l.type, l.particulars, l.duration, l.date.split(' · ')[0]]
-            .join(' ')
-            .toLowerCase(),
-    })),
-);
-
-const filtered = computed(() => rows.value.filter((r) => matchesTerms(r.text)));
-
-// pages / current page / first row index of the filtered list
-const view = computed(() => paginate(filtered.value));
-
-// The table gets the whole filtered list and cuts the page itself.
 // Row numbers run down the whole result list, so page 2 starts at 11, 21, ...
-const numbered = computed(() => filtered.value.map((r, i) => ({ ...r, n: i + 1 })));
-
-// If rows disappear (search) and the page no longer exists, step back
-watch(
-    () => view.value.current,
-    (v) => {
-        if (v !== page.value) page.value = v;
-    },
-    { immediate: true },
-);
-
-// The search field can send null when it is cleared; the composable expects a string
-const onSearch = (v) => (searchBox.value = v ?? '');
+const numbered = computed(() => props.logs.map((r, i) => ({ ...r, n: (props.meta.from ?? 1) + i })));
 
 // Sorting is off on every column: the order is exactly what the controller sent
 const col = (title, key, cls) => ({
@@ -116,27 +175,24 @@ const headers = [
 ];
 
 const info = computed(() => {
-    const total = filtered.value.length;
-    const to = Math.min(view.value.start + filters.perPage, total);
-    let text = `Showing ${view.value.start + 1}–${to} of ${total}`;
-    if (total !== rows.value.length) text += ` (filtered from ${rows.value.length})`;
+    const { from, to, total, overall } = props.meta;
+    let text = `Showing ${from ?? 0}–${to ?? 0} of ${total}`;
+    if (total !== overall) text += ` (filtered from ${overall})`;
     return text;
 });
 
 /* ----- Export Excel -----
    One row per voucher. It exports every voucher that has at least one log line matching the
-   current search (all pages, not only the one on screen). The ids are posted with useForm; the
-   controller answers with Inertia::location(...), which starts the download. */
-const exportForm = useForm({ voucher_ids: [] });
+   search the page is showing (all pages, not only the one on screen). The page cannot send the ids
+   any more (it only holds one page), so it posts the search text with useForm and the server finds
+   the vouchers itself. The controller answers with Inertia::location(...), which starts the download. */
+const exportForm = useForm({ search: '' });
 
 function exportExcel() {
-    if (exportForm.processing) return;
-
-    const ids = [...new Set(filtered.value.map((r) => r.voucher_id))].filter((id) => id != null);
-    if (ids.length === 0) return;
+    if (exportForm.processing || props.meta.total === 0) return;
 
     exportForm
-        .transform(() => ({ voucher_ids: ids }))
+        .transform(() => ({ search: props.applied.search }))
         .post(route('admin.voucher_logs.export'), {
             preserveScroll: true,
             preserveState: true,
@@ -183,7 +239,7 @@ function exportExcel() {
             </v-card>
         </div>
 
-        <v-card v-if="logs.length" class="toolbar" elevation="0">
+        <v-card v-if="meta.overall" class="toolbar" elevation="0">
             <v-text-field
                 :model-value="searchBox"
                 class="logs-search toolbar-field"
@@ -232,29 +288,30 @@ function exportExcel() {
                         variant="flat"
                         rounded="lg"
                         prepend-icon="mdi-file-excel"
-                        :disabled="exportForm.processing || filtered.length === 0"
+                        :disabled="exportForm.processing || meta.total === 0"
                         @click="exportExcel"
                     >
                         {{ exportForm.processing ? 'Exporting…' : 'Export Excel' }}
                     </v-btn>
-                    <span>{{ logs.length }} total</span>
+                    <span>{{ meta.overall }} total</span>
                 </div>
             </div>
 
-            <div v-if="logs.length === 0" class="empty">No records found!</div>
+            <div v-if="meta.overall === 0" class="empty">No records found!</div>
 
-            <v-data-table
+            <v-data-table-server
                 v-else
                 class="vtable"
                 :headers="headers"
                 :items="numbered"
+                :items-length="meta.total"
                 item-value="id"
-                :page="view.current"
-                :items-per-page="filters.perPage"
+                :page="meta.current_page"
+                :items-per-page="meta.per_page"
                 :mobile="false"
                 density="comfortable"
                 hover
-                @update:page="page = $event"
+                @update:options="onOptions"
             >
                 <template #item.role="{ item }">
                     <span class="by-system">{{ item.role }}</span>
@@ -278,23 +335,23 @@ function exportExcel() {
                 </template>
 
                 <template #bottom>
-                    <div v-if="filtered.length > 0" class="pager">
+                    <div v-if="meta.total > 0" class="pager">
                         <span class="pager-info">{{ info }}</span>
                         <v-pagination
                             class="pager-nav"
-                            :model-value="view.current"
-                            :length="view.pages"
+                            :model-value="meta.current_page"
+                            :length="meta.last_page"
                             :total-visible="5"
                             density="comfortable"
                             variant="outlined"
                             rounded="lg"
                             active-color="primary"
                             active-variant="flat"
-                            @update:model-value="page = $event"
+                            @update:model-value="onPage"
                         />
                     </div>
                 </template>
-            </v-data-table>
+            </v-data-table-server>
         </v-card>
     </AdminLayout>
 </template>

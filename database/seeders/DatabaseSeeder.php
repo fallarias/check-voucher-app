@@ -36,7 +36,7 @@ class DatabaseSeeder extends Seeder
                 'email'          => Str::slug($name, '.') . '@gmail.com',
                 'password'       => Hash::make('CheckVoucherSystem'),
                 'role'           => 'Employee',
-                'account_status' => 'active', // mix of both
+                'status' => 'active', // mix of both
             ]);
         }
     }

@@ -21,6 +21,8 @@ return new class extends Migration
 
             $table->foreign('voucher_id')->references('id')->on('vouchers')->onDelete('cascade');
             $table->foreign('user_id')->references('id')->on('users')->onDelete('cascade');
+
+            $table->index(['voucher_id', 'type', 'created_at'], 'audit_logs_voucher_type_created_idx');
         });
     }
 

@@ -7,8 +7,10 @@ use App\Models\Vouchers;
 use App\Support\ExcelColumnFit;
 use App\Support\SecurityLogger;
 use App\Support\VoucherLogDurations;
+use App\Support\VoucherLogSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -24,11 +26,13 @@ use Throwable;
 /**
  * Excel export of the Voucher Logs page: ONE row per voucher, newest voucher first.
  *
- *   prepare   POST (useForm). The page sends the voucher ids that match its search. They are kept
- *             in the session under a one-time token (a URL cannot carry hundreds of ids), and the
- *             reply is Inertia::location(download url), so the browser starts a normal download.
- *   download  GET. Takes the ids out of the session (once), builds the .xlsx, writes the security
- *             log entry and sends the file.
+ *   prepare   POST (useForm). The page sends the search text it is showing (the page itself only holds
+ *             one page of rows, so it cannot send ids). The text is kept in the session under a
+ *             one-time token, and the reply is Inertia::location(download url), so the browser starts
+ *             a normal download.
+ *   download  GET. Takes the search text out of the session (once), finds the matching vouchers on the
+ *             server (App\Support\VoucherLogSearch, the same rule the page uses), builds the .xlsx,
+ *             writes the security log entry and sends the file.
  *
  * Durations come from App\Support\VoucherLogDurations (the same code the logs page uses), which
  * uses the first log of each type of a voucher.
@@ -90,6 +94,9 @@ class VoucherLogExportController extends Controller
     private const BLACK        = '000000';
     private const WHITE        = 'FFFFFF';
 
+    /** Ids per query when many vouchers are loaded (MySQL allows at most 65,535 placeholders). */
+    private const ID_CHUNK = 5000;
+
     /** Header colors per column index: [fill, text]. */
     private const HEADER_COLORS = [
         0 => ['14274E', self::WHITE], // A  #
@@ -107,20 +114,22 @@ class VoucherLogExportController extends Controller
     public function prepare(Request $request)
     {
         $data = $request->validate([
-            'voucher_ids'   => ['required', 'array', 'min:1', 'max:20000'],
-            'voucher_ids.*' => ['integer', 'min:1'],
-        ], [
-            'voucher_ids.required' => 'There are no vouchers to export.',
-            'voucher_ids.min'      => 'There are no vouchers to export.',
-            'voucher_ids.max'      => 'Too many vouchers at once. Narrow the search and try again.',
-            'voucher_ids.*.*'      => 'The list of vouchers is not valid.',
+            'search' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $ids   = array_values(array_unique(array_map('intval', $data['voucher_ids'])));
+        $search = trim((string) ($data['search'] ?? ''));
+
+        // Refuse right away when nothing matches, so the page can show the message
+        if (! VoucherLogSearch::query($search)->exists()) {
+            throw ValidationException::withMessages([
+                'search' => 'There are no vouchers to export.',
+            ]);
+        }
+
         $token = Str::random(40);
 
         // Only the latest pending export is kept for this login
-        $request->session()->put('voucher_log_export', ['token' => $token, 'ids' => $ids]);
+        $request->session()->put('voucher_log_export', ['token' => $token, 'search' => $search]);
 
         return Inertia::location(route('admin.voucher_logs.download', ['token' => $token]));
     }
@@ -135,7 +144,7 @@ class VoucherLogExportController extends Controller
             'This export link has expired. Please click Export Excel again.'
         );
 
-        $records = $this->records($pending['ids']);
+        $records = $this->records(VoucherLogSearch::voucherIds((string) ($pending['search'] ?? '')));
 
         abort_if(count($records) === 0, 404, 'No vouchers found for this export.');
 
@@ -182,15 +191,24 @@ class VoucherLogExportController extends Controller
      */
     private function records(array $ids): array
     {
-        // Oldest first, like the logs page, so "first log of each type" means the same thing
-        $logs = AuditLogs::whereIn('voucher_id', $ids)->orderBy('id')->get();
+        // Oldest first, like the logs page, so "first log of each type" means the same thing.
+        // Loaded in chunks of ids, then put back in id order.
+        $logs = collect();
+        foreach (array_chunk($ids, self::ID_CHUNK) as $chunk) {
+            $logs = $logs->concat(AuditLogs::whereIn('voucher_id', $chunk)->orderBy('id')->get());
+        }
+        $logs = $logs->sortBy('id')->values();
 
         $times     = VoucherLogDurations::times($logs);
         $durations = VoucherLogDurations::forLogs($logs, $times);
 
-        $vouchers = Vouchers::whereIn('id', $logs->pluck('voucher_id')->unique()->all())
-            ->get(['id', 'check_number', 'dv_number', 'particulars'])
-            ->keyBy('id');
+        $vouchers = collect();
+        foreach (array_chunk($logs->pluck('voucher_id')->unique()->values()->all(), self::ID_CHUNK) as $chunk) {
+            $vouchers = $vouchers->concat(
+                Vouchers::whereIn('id', $chunk)->get(['id', 'check_number', 'dv_number', 'particulars'])
+            );
+        }
+        $vouchers = $vouchers->keyBy('id');
 
         $date     = fn ($log) => $log ? $times[$log->id]->format(self::DATE_FORMAT) : '';
         $duration = fn ($log) => $log ? (string) ($durations[$log->id] ?? '') : '';

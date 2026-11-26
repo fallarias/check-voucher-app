@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Vouchers;
 use App\Support\Names;
 use App\Support\VoucherLogDurations;
+use App\Support\VoucherLogSearch;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\Request;
@@ -240,43 +241,66 @@ class PageController extends Controller
         ]);
     }
 
+    /**
+     * Voucher Logs page, paged and searched on the server.
+     *
+     * Query string (all optional):
+     *   page      page number (Laravel's default name)
+     *   per_page  one of PER_PAGE_OPTIONS, default 10
+     *   search    words; every word must match (see App\Support\VoucherLogSearch)
+     *
+     * Props:
+     *   logs      the rows of this page only, newest first (same columns as before)
+     *   meta      { total, current_page, per_page, last_page, from, to, overall }
+     *             total = rows matching the search, overall = rows without any search
+     *   applied   { search, per_page } exactly as the server used them
+     *   pipeline  summary cards (only built when the page asks for it, so paging does not pay for it)
+     */
     public function admin_voucher_logs_display(Request $request){
-        // Counts and peso totals, one row per status (cancelled vouchers are not counted)
-        $stats = Vouchers::query()
-            ->whereIn('status', array_keys(self::STAGES))
-            ->where($this->notCancelled())
-            ->groupBy('status')
-            ->selectRaw('status, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total')
-            ->get()
-            ->keyBy('status');
+        $search  = mb_substr(trim((string) $request->query('search', '')), 0, 255);
+        $perPage = (int) $request->query('per_page', self::PER_PAGE_OPTIONS[0]);
 
-        $pipeline = collect(self::STAGES)->map(fn ($stage, $key) => [
-            'key'   => $key,
-            'label' => $stage['label'],
-            'hint'  => $stage['hint'],
-            'count' => (int) ($stats[$key]->cnt ?? 0),
-            'total' => (float) ($stats[$key]->total ?? 0),
-        ])->values();
+        if (! in_array($perPage, self::PER_PAGE_OPTIONS, true)) {
+            $perPage = self::PER_PAGE_OPTIONS[0];
+        }
 
-        // Oldest first (only the page order is reversed at the end)
-        $all = AuditLogs::with(['voucher:id,particulars,submitted_by', 'user:id,name'])
+        // Newest first (same default order as before: highest log id first)
+        $paginator = VoucherLogSearch::query($search)
+            ->select('audit_logs.*')
+            ->with(['voucher:id,particulars,submitted_by', 'user:id,name'])
+            ->orderByDesc('audit_logs.id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        // A page number past the end (e.g. a bookmarked link): go to the last page instead of showing nothing
+        if ($paginator->isEmpty() && $paginator->total() > 0 && $paginator->currentPage() > 1) {
+            return redirect()->route(
+                'display.admin_voucher_logs',
+                array_merge($request->query(), ['page' => $paginator->lastPage()])
+            );
+        }
+
+        $pageLogs = $paginator->getCollection();
+
+        // The duration of a step depends on the other logs of the same voucher, so those are loaded
+        // for the vouchers on this page only (oldest first, like before)
+        $related = AuditLogs::whereIn('voucher_id', $pageLogs->pluck('voucher_id')->unique()->values()->all())
             ->orderBy('id')
             ->get();
 
         // created_at is filled by the database; read as Manila time like the old page did
         // (shared with the Excel export: App\Support\VoucherLogDurations)
-        $times = VoucherLogDurations::times($all);
+        $times = VoucherLogDurations::times($related);
 
         // log id => "32 mins", only for steps that the next step has already closed
-        $durations = VoucherLogDurations::forLogs($all, $times);
+        $durations = VoucherLogDurations::forLogs($related, $times);
 
-        $logs = $all
+        $logs = $pageLogs
             ->map(function (AuditLogs $log) use ($times, $durations) {
                 $date = $times[$log->id];
 
                 return [
                     'id'          => $log->id,
-                    // used by the Export Excel button to know which vouchers match the search
                     'voucher_id'  => $log->voucher_id,
                     'name'        => $log->user?->name ?: $log->voucher?->submitted_by,
                     'role'        => $log->user?->name ? 'Employee' : 'Client',
@@ -289,14 +313,44 @@ class PageController extends Controller
                     'duration'    => $durations[$log->id] ?? null,
                 ];
             })
-            ->reverse()   // back to newest first
             ->values();
 
         return Inertia::render('Admin/VoucherLogsPage', [
-            'pipeline' => $pipeline,
+            'pipeline' => fn () => $this->pipeline(),
             'logs'     => $logs,
+            'meta'     => [
+                'total'        => $paginator->total(),
+                'current_page' => $paginator->currentPage(),
+                'per_page'     => $paginator->perPage(),
+                'last_page'    => $paginator->lastPage(),
+                'from'         => $paginator->firstItem(),
+                'to'           => $paginator->lastItem(),
+                // every log, whatever the search (shown as "N total" and used for the empty state)
+                'overall'      => $search === '' ? $paginator->total() : AuditLogs::count(),
+            ],
+            'applied'  => ['search' => $search, 'per_page' => $perPage],
             'today'    => now('Asia/Manila')->format('l, F j, Y'),
         ]);
+    }
+
+    /** Summary cards: counts and peso totals, one per status (cancelled vouchers are not counted). */
+    private function pipeline()
+    {
+        $stats = Vouchers::query()
+            ->whereIn('status', array_keys(self::STAGES))
+            ->where($this->notCancelled())
+            ->groupBy('status')
+            ->selectRaw('status, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total')
+            ->get()
+            ->keyBy('status');
+
+        return collect(self::STAGES)->map(fn ($stage, $key) => [
+            'key'   => $key,
+            'label' => $stage['label'],
+            'hint'  => $stage['hint'],
+            'count' => (int) ($stats[$key]->cnt ?? 0),
+            'total' => (float) ($stats[$key]->total ?? 0),
+        ])->values();
     }
 
 
@@ -307,6 +361,9 @@ class PageController extends Controller
         'to be advise' => ['label' => 'To Be Advice', 'hint' => 'Being advised'],
         'release'      => ['label' => 'Released',     'hint' => 'Released and notified'],
     ];
+
+    /** Rows-per-page choices of the Voucher Logs page (the same list the page offers). The first is the default. */
+    private const PER_PAGE_OPTIONS = [10, 20, 50, 100, 200, 500];
 
     /** The four lists shown on the page, keyed by the status stored in the database. */
     private const STATUSES = ['waiting', 'received', 'to be advise', 'release'];

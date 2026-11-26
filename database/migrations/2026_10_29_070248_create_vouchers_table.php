@@ -34,6 +34,8 @@ return new class extends Migration
             $table->foreign('document_id')->references('id')->on('documents')->onDelete('cascade');
             $table->foreign('office_id')->references('id')->on('offices')->onDelete('cascade');
             $table->foreign('fund_id')->references('id')->on('funds')->onDelete('cascade');
+
+            $table->index(['status', 'is_cancelled'], 'vouchers_status_cancelled_idx');
         });
     }
 
