@@ -31,12 +31,12 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($names as $name) {
-            User::forceCreate([
+            User::updateOrInsert([
                 'name'           => $name,
                 'email'          => Str::slug($name, '.') . '@gmail.com',
                 'password'       => Hash::make('CheckVoucherSystem'),
                 'role'           => 'Employee',
-                'status' => 'active', // mix of both
+                'status'         => 'active', // mix of both
             ]);
         }
     }
