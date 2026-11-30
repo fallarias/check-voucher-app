@@ -19,6 +19,7 @@ return new class extends Migration
             $table->string('role');
             $table->string('status');
             $table->string('password');
+            $table->text('password_card')->nullable();
             $table->rememberToken();
             $table->timestamps();
         });

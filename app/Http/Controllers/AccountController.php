@@ -34,11 +34,14 @@ class AccountController extends Controller
         DB::transaction(function () use ($data, $request) {
             // forceFill so role and status never need to be mass-assignable
             $user = (new User)->forceFill([
-                'name'     => trim($data['name']),
-                'email'    => $data['email'],
-                'password' => Hash::make($data['password']),
-                'role'     => 'employee',
-                'status'   => 'Active',
+                'name'          => trim($data['name']),
+                'email'         => $data['email'],
+                // login only ever uses this hashed password
+                'password'      => Hash::make($data['password']),
+                // encrypted copy for the login page card (this account is always an employee)
+                'password_card' => $data['password'],
+                'role'          => 'employee',
+                'status'        => 'Active',
             ]);
             $user->save();
 
@@ -65,7 +68,12 @@ class AccountController extends Controller
         ]);
 
         DB::transaction(function () use ($data, $user, $request) {
-            $user->forceFill(['password' => Hash::make($data['new_password'])])->save();
+            $user->forceFill([
+                // login only ever uses this hashed password
+                'password'      => Hash::make($data['new_password']),
+                // encrypted copy for the login page card: Employees only, an Admin keeps it empty
+                'password_card' => $user->isEmployee() ? $data['new_password'] : null,
+            ])->save();
 
             // The password itself is never written to the log
             SecurityLogger::record(

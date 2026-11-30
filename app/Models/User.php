@@ -16,6 +16,9 @@ class User extends Authenticatable
     /**
      * The attributes that are mass assignable.
      *
+     * password_card is NOT here on purpose: it is only ever set with forceFill()
+     * by the code that creates or changes an Employee's password.
+     *
      * @var list<string>
      */
     protected $fillable = [
@@ -27,10 +30,14 @@ class User extends Authenticatable
     /**
      * The attributes that should be hidden for serialization.
      *
+     * password_card is hidden so it can never travel through auth.user (HandleInertiaRequests)
+     * or any other toArray() / toJson(). Only the login page controller reads it, by hand.
+     *
      * @var list<string>
      */
     protected $hidden = [
         'password',
+        'password_card',
         'remember_token',
     ];
 
@@ -44,6 +51,14 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            // Stored encrypted (APP_KEY), read back as the plain text. Used only by the login page card.
+            'password_card' => 'encrypted',
         ];
+    }
+
+    /** Same rule as everywhere else: the role is compared in lower case. */
+    public function isEmployee(): bool
+    {
+        return strtolower((string) $this->role) === 'employee';
     }
 }

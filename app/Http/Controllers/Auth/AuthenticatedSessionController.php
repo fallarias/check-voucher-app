@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,8 +18,9 @@ class AuthenticatedSessionController extends Controller
     /**
      * Display the login view.
      *
-     * The list of Active accounts is sent in every environment (name, role and email only).
-     * demoPassword stays null unless config/demo.php and DEMO_LOGIN_PASSWORD exist.
+     * The list of Active Employee accounts is sent in every environment (name, role, email and the
+     * saved password copy). Admin accounts are never in the list, and the password_card column of an
+     * Admin is never read.
      */
     public function create(): Response
     {
@@ -26,7 +28,6 @@ class AuthenticatedSessionController extends Controller
             'canResetPassword' => Route::has('password.request'),
             'status' => session('status'),
             'demoAccounts' => $this->demoAccounts(),
-            'demoPassword' => $this->demoPassword(),
         ]);
     }
 
@@ -61,10 +62,11 @@ class AuthenticatedSessionController extends Controller
     }
 
     /**
-     * Active accounts for the demo list. Only name, role and email leave the server
-     * (each row is built by hand, so nothing else can slip in).
+     * Active Employee accounts for the card. Only name, role, email and the saved password copy
+     * leave the server (each row is built by hand, so nothing else can slip in).
+     * password is null for an account that has no saved copy yet: its card fills the email only.
      *
-     * @return array<int, array{name: string, role: ?string, email: string}>
+     * @return array<int, array{name: string, role: ?string, email: string, password: ?string}>
      */
     private function demoAccounts(): array
     {
@@ -72,21 +74,29 @@ class AuthenticatedSessionController extends Controller
             ->where('status', 'Active') // same value LoginRequest signs in with
             ->where('role', 'Employee')
             ->orderBy('name')
-            ->get(['name', 'role', 'email'])
+            ->get(['name', 'role', 'email', 'password_card'])
             ->map(fn (User $user) => [
-                'name'  => (string) $user->name,
-                'role'  => filled($user->role) ? (string) $user->role : null,
-                'email' => (string) $user->email,
+                'name'     => (string) $user->name,
+                'role'     => filled($user->role) ? (string) $user->role : null,
+                'email'    => (string) $user->email,
+                'password' => $this->cardPassword($user),
             ])
             ->values()
             ->all();
     }
 
-    /** The demo password from config/demo.php, or null when DEMO_LOGIN_PASSWORD is empty. */
-    private function demoPassword(): ?string
+    /**
+     * The decrypted password copy of an Employee, or null when there is none.
+     * A copy that cannot be decrypted (APP_KEY was changed) also counts as none, so the page still opens.
+     */
+    private function cardPassword(User $user): ?string
     {
-        $password = (string) config('demo.login_password');
+        try {
+            $plain = $user->password_card; // the 'encrypted' cast decrypts it here
+        } catch (DecryptException) {
+            return null;
+        }
 
-        return $password !== '' ? $password : null;
+        return filled($plain) ? (string) $plain : null;
     }
 }

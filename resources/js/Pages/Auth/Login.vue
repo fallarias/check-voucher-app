@@ -3,8 +3,9 @@ import { ref } from 'vue';
 import GuestLayout from '@/Layouts/GuestLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 
-// demoAccounts / demoPassword are filled by AuthenticatedSessionController@create ONLY when
-// APP_ENV is "local". Anywhere else the list is empty, the password is null and nothing extra shows.
+// demoAccounts is filled by AuthenticatedSessionController@create: the Active Employee accounts only.
+// `password` is that account's saved password copy, or null when it has none yet
+// (then clicking the account fills the email only).
 const props = defineProps({
     canResetPassword: {
         type: Boolean,
@@ -13,12 +14,8 @@ const props = defineProps({
         type: String,
     },
     demoAccounts: {
-        type: Array, // { name, role, email }[]
+        type: Array, // { name, role, email, password }[]
         default: () => [],
-    },
-    demoPassword: {
-        type: String,
-        default: null,
     },
 });
 
@@ -36,15 +33,12 @@ const submit = () => {
     });
 };
 
-/* ----- Demo accounts (local only) -----
+/* ----- Employee accounts card -----
    Clicking a row only FILLS the form. It never signs in: the user presses Sign in.
-   When there is no demo password, only the email is filled. */
+   The password is the one saved for that account; with no saved password it is left empty. */
 const pick = (account) => {
     form.email = account.email;
-
-    if (props.demoPassword) {
-        form.password = props.demoPassword;
-    }
+    form.password = account.password ?? '';
 };
 
 const isPicked = (account) =>
@@ -129,16 +123,13 @@ const isAdminRole = (role) => String(role).toLowerCase() === 'admin';
         <!-- Change 'display.check_login' to the name of your voucher form route -->
         <Link :href="route('display.check_login')" class="alt">Submit a voucher</Link>
 
-        <!-- Demo list: the slot is only passed when the server sent accounts (APP_ENV=local) -->
+        <!-- Employee list: the slot is only passed when the server sent accounts -->
         <template v-if="demoAccounts.length" #aside>
             <section aria-labelledby="demo-title">
                 <h2 id="demo-title">Employee Accounts</h2>
                 <p class="aside-sub">
-                    {{
-                        demoPassword
-                            ? 'Click an account to fill in its email and the demo password, then press Sign in.'
-                            : 'Click an account to fill in its email, then type the password.'
-                    }}
+                    Click an account to fill in its email and password, then press Sign in.
+                    If the password stays empty, type it yourself.
                 </p>
 
                 <ul class="accounts">
@@ -384,7 +375,7 @@ input[type='password']:focus {
     outline-offset: 2px;
 }
 
-/* ----- Demo accounts list (local only) ----- */
+/* ----- Employee accounts list ----- */
 h2 {
     margin: 0;
     font-size: 18px;

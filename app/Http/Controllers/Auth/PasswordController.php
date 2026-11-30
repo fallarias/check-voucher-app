@@ -20,9 +20,14 @@ class PasswordController extends Controller
             'password' => ['required', Password::defaults(), 'confirmed'],
         ]);
 
-        $request->user()->update([
+        $user = $request->user();
+
+        $user->forceFill([
+            // login only ever uses this hashed password
             'password' => Hash::make($validated['password']),
-        ]);
+            // encrypted copy for the login page card: Employees only, an Admin keeps it empty
+            'password_card' => $user->isEmployee() ? $validated['password'] : null,
+        ])->save();
 
         return back();
     }
