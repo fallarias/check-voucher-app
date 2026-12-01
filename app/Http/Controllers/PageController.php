@@ -8,7 +8,7 @@ use App\Models\Offices;
 use App\Models\Fund;
 use App\Models\User;
 use App\Models\Vouchers;
-use App\Support\Names;
+use Illuminate\Database\Eloquent\Builder;
 use App\Support\VoucherLogDurations;
 use App\Support\VoucherLogSearch;
 use Carbon\Carbon;
@@ -47,68 +47,103 @@ class PageController extends Controller
     {
         // Admins have their own page. A middleware would be cleaner, but this mirrors main.php.
         if (strtolower((string) $request->user()->role) === 'admin') {
-            return redirect()->route('display.admin_voucher_logs'); // change to your admin route name
+            return redirect()->route('display.admin_voucher_logs');
         }
 
-        $groups = array_fill_keys(self::STATUSES, []);
+        // tab / page / per_page / search come from the query string. A plain URL (for example the
+        // redirect after Receive, Release, Cancel or a dialog save) reuses the last view of this login.
+        $saved = (array) $request->session()->get('employee_view', []);
+        $src   = $request->query->has('tab') ? $request->query->all() : $saved;
+        $get   = fn (string $k, string $d = '') => is_scalar($src[$k] ?? null) ? (string) $src[$k] : $d;
 
-        $vouchers = Vouchers::with(['office:id,name', 'document:id,name'])
-            ->whereIn('status', self::STATUSES)
-            ->orderByDesc('id')
-            ->get();
+        $tab = $get('tab', 'waiting');
+        if (! in_array($tab, self::STATUSES, true)) {
+            $tab = 'waiting';
+        }
 
-        // voucher id => the time it entered its current tab (see enteredAt below)
-        $stamps = $this->statusTimes();
-        $when   = [];
+        $perPage = (int) $get('per_page', (string) self::PER_PAGE_OPTIONS[0]);
+        if (! in_array($perPage, self::PER_PAGE_OPTIONS, true)) {
+            $perPage = self::PER_PAGE_OPTIONS[0];
+        }
 
-        foreach ($vouchers as $v) {
-            $cancelled = (bool) $v->is_cancelled;
+        $search = mb_substr(trim($get('search')), 0, 255);
+        $page   = max(1, (int) $get('page', '1'));
 
-            // Cancelled vouchers always go to the "Released and Cancelled" list (key 'release'),
-            // whatever status they were cancelled in. They never show in the other lists.
-            $key = $cancelled ? 'release' : $v->status;
+        // One page of the current tab, newest first by the time the voucher entered the tab
+        // (latest audit log of that step, else created_at), then highest id first.
+        $paginator = $this->inTab($this->voucherList($search), $tab)
+            ->select('vouchers.*')
+            ->selectRaw('documents.name AS document_name, offices.name AS office_name')
+            ->orderByRaw($this->enteredSql($tab) . ' DESC')
+            ->orderByDesc('vouchers.id')
+            ->paginate($perPage, ['*'], 'page', $page);
 
-            // Time the voucher entered its current tab: the latest audit log of that step,
-            // or created_at when it has no such log. Editing a check number or amount
-            // writes other log types, so it never changes this time.
-            $type        = $cancelled ? 'Cancelled' : self::ENTRY_LOG[$v->status];
-            $when[$v->id] = $stamps[$v->id][$type] ?? (string) $v->getRawOriginal('created_at');
+        // A page past the end (rows moved away, bookmarked link): go to the last page instead of showing nothing
+        if ($paginator->isEmpty() && $paginator->currentPage() > 1) {
+            return redirect()->route('display.employee_homepage', array_merge(
+                ['tab' => $tab, 'page' => $paginator->lastPage(), 'per_page' => $perPage],
+                $search !== '' ? ['search' => $search] : []
+            ));
+        }
 
-            $groups[$key][] = [
+        $request->session()->put('employee_view', [
+            'tab'      => $tab,
+            'page'     => $paginator->currentPage(),
+            'per_page' => $perPage,
+            'search'   => $search,
+        ]);
+
+        $rows = $paginator->getCollection()
+            ->map(fn (Vouchers $v) => [
                 'id'            => $v->id,
                 'id_number'     => $v->id_number,
-                'submitted_by' =>  $v->submitted_by,   // was $this->nameCase(...)
+                'submitted_by'  => $v->submitted_by,
                 'email'         => $v->email,
                 'particulars'   => $v->particulars,
-                'document_type' => $v->document?->name,
-                'office_name'   => $v->office?->name,
+                'document_type' => $v->document_name,
+                'office_name'   => $v->office_name,
                 // new_amount if it has a value, otherwise the original amount
                 'amount'        => (float) ($v->new_amount ?? $v->amount),
-                'payee_name'    => $v->payee_name,     // was $this->nameCase(...)
+                'payee_name'    => $v->payee_name,
                 'payee_email'   => $v->payee_email,
                 'date_check'    => Carbon::parse($v->date_check)->format('m/d/Y'),
                 'dv_number'     => $v->dv_number,
                 // the release dialog asks for a check number only when this is empty
                 'check_number'  => $v->check_number,
                 // display only: the page shows "Cancelled" in most columns of a cancelled row
-                'is_cancelled'  => $cancelled,
-            ];
-        }
+                'is_cancelled'  => (bool) $v->is_cancelled,
+            ])
+            ->values();
 
-        // Newest first in every tab; same time -> highest voucher id first.
-        // Released and Cancelled rows are one list, ordered only by this time.
-        foreach ($groups as $key => $rows) {
-            usort($rows, fn (array $a, array $b) => [$when[$b['id']], $b['id']] <=> [$when[$a['id']], $a['id']]);
-            $groups[$key] = $rows;
+        // Tab cards: total = every voucher of the tab, found = the same with the search applied
+        $totals = $this->tabCounts('');
+        $found  = $search === '' ? $totals : $this->tabCounts($search);
+
+        $counts = [];
+        foreach (self::STATUSES as $key) {
+            $counts[$key] = ['total' => $totals[$key], 'found' => $found[$key]];
         }
 
         return Inertia::render('Employee/EmployeeHomePage', [
-            'groups' => $groups,
+            // ONE prop for the table and the tab cards (the dialogs reload only: ['groups'])
+            'groups' => [
+                'rows'    => $rows,
+                'counts'  => $counts,
+                'meta'    => [
+                    'total'        => $paginator->total(),   // rows matching the search, in this tab
+                    'current_page' => $paginator->currentPage(),
+                    'per_page'     => $paginator->perPage(),
+                    'last_page'    => $paginator->lastPage(),
+                    'from'         => $paginator->firstItem(),
+                    'to'           => $paginator->lastItem(),
+                ],
+                'applied' => ['tab' => $tab, 'search' => $search, 'per_page' => $perPage, 'page' => $paginator->currentPage()],
+            ],
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
 
             // options of the Document type dropdown in the Excel export dialog (Released and Cancelled tab):
-            // every document type with the number of its exportable (Released or Cancelled) vouchers, e.g. "GENERAL (90)"
-            'docTypes' => $this->releasedDocTypeCounts(),
+            // lazy, so the 3-second auto-refresh does not build it (the dialog reloads it when it opens)
+            'docTypes' => fn () => $this->releasedDocTypeCounts(),
 
             // Only built when the page asks for it (router.reload({ only: ['checkables'] })),
             // so the 3-second auto-refresh never pays for it.
@@ -116,7 +151,145 @@ class PageController extends Controller
 
             // Same idea for the "Amount" dialog
             'amountables' => Inertia::optional(fn () => $this->amountables()),
+
+            // 'batchGroups' => added in Part 2
+            'batchGroups' => Inertia::optional(fn () => $this->batchGroups($tab)),
         ]);
+    }
+
+    /** where(): the vouchers of one tab. "release" = released vouchers plus cancelled vouchers in any status. */
+    private function inTab(Builder $query, string $tab): Builder
+    {
+        if ($tab === 'release') {
+            return $query->where(
+                fn ($w) => $w->where('vouchers.status', 'release')->orWhere('vouchers.is_cancelled', 1)
+            );
+        }
+
+        return $query->where('vouchers.status', $tab)
+            ->where(fn ($w) => $w->where('vouchers.is_cancelled', 0)->orWhereNull('vouchers.is_cancelled'));
+    }
+
+    /** vouchers + document and office names, with the search applied (no select, no order). */
+    private function voucherList(string $search): Builder
+    {
+        $query = Vouchers::query()
+            ->leftJoin('documents', 'documents.id', '=', 'vouchers.document_id')
+            ->leftJoin('offices', 'offices.id', '=', 'vouchers.office_id');
+
+        $this->applyListSearch($query, $search);
+
+        return $query;
+    }
+
+    /**
+     * Same rule the page had in the browser: split into words (App\Support\VoucherLogSearch::terms),
+     * EVERY word must match at least one field.
+     *   normal row    : particulars, document type, office, amount "1,234.00" (new_amount, else amount),
+     *                   payee name, date "m/d/Y", DV No., payee email, check number
+     *   cancelled row : check number, document type, office and the word "cancelled" only
+     */
+    private function applyListSearch(Builder $query, string $search): void
+    {
+        foreach (VoucherLogSearch::terms($search) as $term) {
+            // the typed % and _ are plain characters, not wildcards
+            $like = '%' . addcslashes($term, '\\%_') . '%';
+
+            $query->where(function ($any) use ($like) {
+                $any->where(function ($cancelled) use ($like) {
+                    $cancelled->where('vouchers.is_cancelled', 1)
+                        ->where(function ($m) use ($like) {
+                            $m->where('vouchers.check_number', 'like', $like)
+                                ->orWhere('documents.name', 'like', $like)
+                                ->orWhere('offices.name', 'like', $like)
+                                ->orWhereRaw("'cancelled' LIKE ?", [$like]);
+                        });
+                })->orWhere(function ($normal) use ($like) {
+                    $normal->where(fn ($w) => $w->where('vouchers.is_cancelled', 0)->orWhereNull('vouchers.is_cancelled'))
+                        ->where(function ($m) use ($like) {
+                            $m->where('vouchers.particulars', 'like', $like)
+                                ->orWhere('documents.name', 'like', $like)
+                                ->orWhere('offices.name', 'like', $like)
+                                ->orWhereRaw('FORMAT(COALESCE(vouchers.new_amount, vouchers.amount), 2) LIKE ?', [$like])
+                                ->orWhere('vouchers.payee_name', 'like', $like)
+                                ->orWhereRaw("DATE_FORMAT(vouchers.date_check, '%m/%d/%Y') LIKE ?", [$like])
+                                ->orWhere('vouchers.dv_number', 'like', $like)
+                                ->orWhere('vouchers.payee_email', 'like', $like)
+                                ->orWhere('vouchers.check_number', 'like', $like);
+                        });
+                });
+            });
+        }
+    }
+
+    /**
+     * Number of vouchers per tab in ONE query (cancelled vouchers count only under "release").
+     * $search '' = every voucher; otherwise only the vouchers that match the search.
+     *
+     * @return array<string, int>  status key => count
+     */
+    private function tabCounts(string $search): array
+    {
+        $query = $search === '' ? Vouchers::query() : $this->voucherList($search);
+
+        $row = $query->whereIn('vouchers.status', self::STATUSES)->selectRaw(
+            "COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'waiting' THEN 1 ELSE 0 END), 0) AS c_waiting,
+             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'received' THEN 1 ELSE 0 END), 0) AS c_received,
+             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'to be advise' THEN 1 ELSE 0 END), 0) AS c_advise,
+             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 OR vouchers.status = 'release' THEN 1 ELSE 0 END), 0) AS c_release"
+        )->first();
+
+        return [
+            'waiting'      => (int) $row->c_waiting,
+            'received'     => (int) $row->c_received,
+            'to be advise' => (int) $row->c_advise,
+            'release'      => (int) $row->c_release,
+        ];
+    }
+
+    /**
+     * SQL for "the time the voucher entered its tab": the latest audit log of that step
+     * (ENTRY_LOG; 'Cancelled' for a cancelled voucher), else the voucher's created_at.
+     * Check Number / Amount logs are other types, so they never change it. Only constants are built in.
+     */
+    private function enteredSql(string $tab): string
+    {
+        $type = $tab === 'release'
+            ? "CASE WHEN vouchers.is_cancelled = 1 THEN 'Cancelled' ELSE '" . self::ENTRY_LOG['release'] . "' END"
+            : "'" . self::ENTRY_LOG[$tab] . "'";
+
+        return "COALESCE((SELECT MAX(a.created_at) FROM audit_logs a WHERE a.voucher_id = vouchers.id AND a.type = {$type}), vouchers.created_at)";
+    }
+
+    /**
+     * Same shape as the old `groups` ({ waiting: [], received: [], 'to be advise': [], release: [] }),
+     * but only the tab on screen is filled, and only with what BatchStatusDialog uses.
+     * Cancelled vouchers are left out (they are never part of a batch). "release" has no batch button.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function batchGroups(string $tab): array
+    {
+        $groups = array_fill_keys(self::STATUSES, []);
+
+        if ($tab === 'release') {
+            return $groups;
+        }
+
+        $groups[$tab] = Vouchers::query()
+            ->where('status', $tab)
+            ->where($this->notCancelled())
+            ->orderBy('id')
+            ->get(['id', 'dv_number', 'check_number'])
+            ->map(fn (Vouchers $v) => [
+                'id'           => $v->id,
+                'dv_number'    => $v->dv_number,
+                'check_number' => $v->check_number,
+                'is_cancelled' => false,
+            ])
+            ->all();
+
+        return $groups;
     }
 
     /**
@@ -222,8 +395,63 @@ class PageController extends Controller
     public function admin_manage_accounts_display(Request $request){
         $me = $request->user()->id;
 
-        $users = User::orderByDesc('id')
-            ->get(['id', 'name', 'email', 'role', 'status'])
+        $rawSearch = $request->query('search', '');
+        $search    = mb_substr(trim(is_scalar($rawSearch) ? (string) $rawSearch : ''), 0, 255);
+
+        $perPage = (int) $request->query('per_page', self::PER_PAGE_OPTIONS[0]);
+        if (! in_array($perPage, self::PER_PAGE_OPTIONS, true)) {
+            $perPage = self::PER_PAGE_OPTIONS[0];
+        }
+
+        $rawFilter = $request->query('filter', 'all');
+        $filter    = is_string($rawFilter) && in_array($rawFilter, ['all', 'active', 'inactive', 'admin'], true)
+            ? $rawFilter
+            : 'all';
+
+        $page = max(1, (int) $request->query('page', 1));
+
+        $query = User::query();
+
+        // Filter cards
+        if ($filter === 'active') {
+            $query->where('status', 'Active');
+        } elseif ($filter === 'inactive') {
+            $query->where('status', '!=', 'Active');
+        } elseif ($filter === 'admin') {
+            $query->where('role', 'Admin');
+        }
+
+        // Same rule the page had in the browser: EVERY typed word must appear in the name
+        // (or the email when the name is empty), the email or the role.
+        foreach (VoucherLogSearch::terms($search) as $term) {
+            // the typed % and _ are plain characters, not wildcards
+            $like = '%' . addcslashes($term, '\\%_') . '%';
+
+            $query->where(function ($q) use ($like) {
+                $q->where('name', 'like', $like)
+                    ->orWhere('email', 'like', $like)
+                    ->orWhere('role', 'like', $like);
+            });
+        }
+
+        // Same order as before: newest account first
+        $paginator = $query
+            ->select(['id', 'name', 'email', 'role', 'status'])
+            ->orderByDesc('id')
+            ->paginate($perPage, ['*'], 'page', $page);
+
+        // A page past the end (e.g. the last row of the last page was deactivated under a filter,
+        // or a bookmarked link): go to the last page instead of showing nothing
+        if ($paginator->isEmpty() && $paginator->currentPage() > 1) {
+            return redirect()->route('display.admin_manage_accounts', array_filter([
+                'page'     => $paginator->lastPage(),
+                'per_page' => $perPage,
+                'search'   => $search,
+                'filter'   => $filter === 'all' ? null : $filter,
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        $rows = $paginator->getCollection()
             ->map(fn (User $u) => [
                 'id'     => $u->id,
                 'name'   => $u->name,
@@ -234,8 +462,36 @@ class PageController extends Controller
             ])
             ->values();
 
+        // Filter cards: always the whole table, whatever the search or filter
+        $stats = User::query()
+            ->selectRaw("COUNT(*) AS total,
+                COALESCE(SUM(status = 'Active'), 0) AS active,
+                COALESCE(SUM(role = 'Admin'), 0) AS admins")
+            ->first();
+
+        $total  = (int) $stats->total;
+        $active = (int) $stats->active;
+
         return Inertia::render('Admin/ManageAccounts', [
-            'users' => $users,
+            // ONE prop for the table and the cards
+            'users' => [
+                'rows'    => $rows,
+                'counts'  => [
+                    'all'      => $total,
+                    'active'   => $active,
+                    'inactive' => $total - $active,
+                    'admin'    => (int) $stats->admins,
+                ],
+                'meta'    => [
+                    'total'        => $paginator->total(),   // rows matching the search and the filter
+                    'current_page' => $paginator->currentPage(),
+                    'per_page'     => $paginator->perPage(),
+                    'last_page'    => $paginator->lastPage(),
+                    'from'         => $paginator->firstItem(),
+                    'to'           => $paginator->lastItem(),
+                ],
+                'applied' => ['search' => $search, 'per_page' => $perPage, 'filter' => $filter, 'page' => $paginator->currentPage()],
+            ],
             'done'  => session('done'),
             'today' => now('Asia/Manila')->format('l, F j, Y'),
         ]);

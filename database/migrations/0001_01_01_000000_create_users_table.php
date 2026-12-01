@@ -22,6 +22,8 @@ return new class extends Migration
             $table->text('password_card')->nullable();
             $table->rememberToken();
             $table->timestamps();
+
+            $table->index(['status', 'role'], 'users_status_role_idx');
         });
 
         Schema::create('password_reset_tokens', function (Blueprint $table) {

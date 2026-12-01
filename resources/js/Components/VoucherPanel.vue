@@ -1,12 +1,17 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 
+// The table is paged on the server: `rows` is the CURRENT page only.
+//   count = rows that match the search, across all pages
+//   total = rows of this tab before searching
+//   page / perPage come from the server answer, so row numbers and "Showing x–y of z" always match the rows
 const props = defineProps({
     tabKey: { type: String, required: true },
     slug: { type: String, required: true },
     label: { type: String, required: true },
     tone: { type: String, default: 'var(--waiting)' },
-    rows: { type: Array, default: () => [] }, // rows that match the search
+    rows: { type: Array, default: () => [] }, // the rows of the current page
+    count: { type: Number, default: 0 }, // matched total across all pages
     total: { type: Number, default: 0 }, // rows in this tab before searching
     emptyText: { type: String, default: '' },
     page: { type: Number, default: 1 },
@@ -61,22 +66,13 @@ function onCancel(row) {
 const money = (n) =>
     Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/* ----- Paging (the table shows `current`; the parent owns the page number) ----- */
-const pages = computed(() => Math.max(1, Math.ceil(props.rows.length / props.perPage)));
+/* ----- Paging (the server cuts the pages; the parent owns the request) ----- */
+const pages = computed(() => Math.max(1, Math.ceil(props.count / props.perPage)));
 const current = computed(() => Math.min(Math.max(props.page, 1), pages.value));
 const start = computed(() => (current.value - 1) * props.perPage);
 
-// If rows disappear (search, auto-refresh) and the page no longer exists, step back
-watch(
-    current,
-    (v) => {
-        if (v !== props.page) emit('update:page', v);
-    },
-    { immediate: true },
-);
-
 // Row numbers run down the whole result list, so page 2 starts at 11, 21, ...
-const numbered = computed(() => props.rows.map((row, i) => ({ ...row, n: i + 1 })));
+const numbered = computed(() => props.rows.map((row, i) => ({ ...row, n: start.value + i + 1 })));
 
 /* ----- Table view options (display only; they reset when you switch tabs) ----- */
 // Row density: comfortable (default) or compact
@@ -117,9 +113,9 @@ const headers = computed(() =>
 const rowProps = ({ item }) => ({ class: item?.is_cancelled ? 'row-cancelled' : undefined });
 
 const info = computed(() => {
-    const to = Math.min(start.value + props.perPage, props.rows.length);
-    let text = `Showing ${start.value + 1}–${to} of ${props.rows.length}`;
-    if (props.rows.length !== props.total) text += ` (filtered from ${props.total})`;
+    const to = Math.min(start.value + props.perPage, props.count);
+    let text = `Showing ${start.value + 1}–${to} of ${props.count}`;
+    if (props.count !== props.total) text += ` (filtered from ${props.total})`;
     return text;
 });
 </script>
@@ -253,11 +249,12 @@ const info = computed(() => {
             keep their value (struck through); the other columns show a dash.
             Display only: the row data itself is not changed.
         -->
-        <v-data-table
+        <v-data-table-server
             class="vtable"
             :class="{ compact }"
             :headers="headers"
             :items="numbered"
+            :items-length="count"
             :row-props="rowProps"
             item-value="id"
             :page="current"
@@ -266,7 +263,6 @@ const info = computed(() => {
             :density="compact ? 'compact' : 'comfortable'"
             fixed-header
             hover
-            @update:page="emit('update:page', $event)"
         >
             <template #item.dv_number="{ item }">
                 <span v-if="item.is_cancelled" class="void">{{ item.dv_number }}</span>
@@ -419,7 +415,7 @@ const info = computed(() => {
             </template>
 
             <template #bottom>
-                <div v-if="rows.length > 0" class="pager">
+                <div v-if="count > 0" class="pager">
                     <span class="pager-info">{{ info }}</span>
                     <v-pagination
                         class="pager-nav"
@@ -435,7 +431,7 @@ const info = computed(() => {
                     />
                 </div>
             </template>
-        </v-data-table>
+        </v-data-table-server>
     </v-card>
 </template>
 

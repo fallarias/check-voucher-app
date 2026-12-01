@@ -36,6 +36,8 @@ return new class extends Migration
             $table->foreign('fund_id')->references('id')->on('funds')->onDelete('cascade');
 
             $table->index(['status', 'is_cancelled'], 'vouchers_status_cancelled_idx');
+            $table->index('check_number', 'vouchers_check_number_idx');
+            $table->index('dv_number', 'vouchers_dv_number_idx');
         });
     }
 

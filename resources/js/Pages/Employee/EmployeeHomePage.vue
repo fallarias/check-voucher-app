@@ -9,16 +9,21 @@ import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 import BatchStatusDialog from '@/Components/BatchStatusDialog.vue';
 
-// Props from PageController@employee_homepage_display:
-//   groups: { waiting: [], received: [], 'to be advise': [], release: [] }  (rows are objects)
-//           the `release` list also holds the cancelled vouchers (row.is_cancelled = true)
-//           every list is sorted newest first by the time the voucher entered that list
+// Props from PageController@employee_homepage_display (paged and searched on the server):
+//   groups: {
+//     rows:    the vouchers of the CURRENT page of the shown tab
+//     counts:  { [tab key]: { total, found } }   total = every voucher of the tab, found = with the search applied
+//     meta:    { total, current_page, per_page, last_page, from, to }   total = rows matching the search in this tab
+//     applied: { tab, search, per_page, page }   what the server used for this answer
+//   }
 //   today:  string  (already formatted, Asia/Manila)
+//   batchGroups: lazy prop for the batch dialog, only present after the dialog asked for it
 //   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 //   amountables: lazy prop, only present after the "Amount" dialog asks for it
 //   docTypes: document types for the Excel export dialog (Released tab)
 const props = defineProps({
     groups: { type: Object, required: true },
+    batchGroups: { type: Object, default: () => ({}) },
     today: { type: String, default: '' },
     checkables: { type: Array, default: () => [] },
     amountables: { type: Array, default: () => [] },
@@ -38,6 +43,14 @@ const PER_PAGE_OPTIONS = [10, 20, 50, 100, 200, 500];
 // sessionStorage key of the saved search text + rows per page
 const FILTERS_KEY = 'voucherFilters';
 
+const applied = computed(() => props.groups.applied);
+const meta = computed(() => props.groups.meta);
+const counts = computed(() => props.groups.counts ?? {});
+
+// The panel shows the tab the SERVER answered for, so rows and label always belong together
+const shownTab = computed(() => tabs.find((t) => t.key === applied.value.tab) ?? tabs[0]);
+const hasSearch = computed(() => applied.value.search !== '');
+
 /* ----- Remembered only while this browser tab stays open ----- */
 const read = (k) => {
     try {
@@ -55,8 +68,7 @@ const write = (k, v) => {
 };
 
 const savedTab = read('voucherTab');
-const active = ref(tabs.some((t) => t.key === savedTab) ? savedTab : 'waiting');
-const activeTab = computed(() => tabs.find((t) => t.key === active.value));
+const active = ref(tabs.some((t) => t.key === savedTab) ? savedTab : applied.value.tab); // the highlighted card
 
 let saved = {};
 try {
@@ -71,20 +83,52 @@ const filters = reactive({
     perPage: PER_PAGE_OPTIONS.includes(saved.perPage) ? saved.perPage : 10,
 });
 const searchBox = ref(filters.query);
-const pages = reactive({ waiting: 1, received: 1, 'to be advise': 1, release: 1 });
 
+/* ----- Asking the server for a page -----
+   Same page, same component: Inertia keeps it alive (preserveState), keeps the scroll position and
+   replaces the history entry, so paging and typing do not fill the Back button. */
+const busy = ref(false); // a visit started by the user is running (the auto-refresh waits)
+
+function request({ tab, page, perPage, search }, extra = {}) {
+    const params = { tab, page, per_page: perPage };
+    if (search) params.search = search;
+
+    router.get(route('display.employee_homepage'), params, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+        only: ['groups'],
+        onStart: () => (busy.value = true),
+        onFinish: () => (busy.value = false),
+        ...extra,
+    });
+}
+
+// What the screen shows now (used by every request that must not change tab, search or page)
+const shown = () => ({
+    tab: applied.value.tab,
+    page: meta.value.current_page,
+    perPage: applied.value.per_page,
+    search: applied.value.search,
+});
+
+/* ----- Search: about 300 ms after the last key press, always back to page 1 ----- */
 let searchTimer;
 watch(searchBox, (v) => {
     clearTimeout(searchTimer);
     // the clear button of the search field can set the value to null
-    searchTimer = setTimeout(() => (filters.query = String(v ?? '').trim()), 150);
+    searchTimer = setTimeout(() => (filters.query = String(v ?? '').trim()), 300);
 });
 
+// Search or rows per page changed: remember them for this browser tab, then page 1 from the server
 watch(
     () => [filters.query, filters.perPage],
     () => {
         write(FILTERS_KEY, JSON.stringify(filters));
-        Object.keys(pages).forEach((k) => (pages[k] = 1));
+
+        if (filters.query === applied.value.search && filters.perPage === applied.value.per_page) return;
+
+        request({ tab: active.value, page: 1, perPage: filters.perPage, search: filters.query });
     },
 );
 
@@ -92,15 +136,37 @@ watch(
    Empties the typed text and the applied search, so every tab shows its full list again.
    Rows per page is not touched. The watch above saves the empty search to sessionStorage. */
 function clearSearch() {
-    clearTimeout(searchTimer); // a half-typed search must not come back 150 ms later
+    clearTimeout(searchTimer); // a half-typed search must not come back 300 ms later
     searchBox.value = '';
     filters.query = '';
 }
 
-// Another tab: the search starts empty
+/* ----- Tabs: another tab always starts on page 1 ----- */
+function selectTab(key) {
+    if (key === active.value) return;
+
+    active.value = key;
+    request({ tab: key, page: 1, perPage: filters.perPage, search: filters.query });
+}
+
 watch(active, (v) => {
     write('voucherTab', v);
 });
+
+// The server answered for another tab than the highlighted one (for example a redirect): follow it
+watch(
+    () => applied.value.tab,
+    (v) => {
+        if (v !== active.value) active.value = v;
+    },
+);
+
+/* ----- Paging (the pager of the panel) ----- */
+function onPage(p) {
+    if (p === meta.value.current_page) return;
+
+    request({ ...shown(), page: p });
+}
 
 // Leaving the page (logout, another page): forget the saved search text, keep rows per page
 function forgetSearch() {
@@ -113,49 +179,6 @@ function forgetSearch() {
     }
 }
 
-/* ----- Search: runs in the browser over the rows already loaded ----- */
-const money = (n) =>
-    Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-const textCache = new WeakMap();
-const searchText = (row) => {
-    let text = textCache.get(row);
-    if (text === undefined) {
-        // A cancelled row only shows its check number, document type and office (everything else
-        // reads "Cancelled"), so only those can be searched, plus the word "cancelled".
-        const parts = row.is_cancelled
-            ? [row.check_number, row.document_type, row.office_name, 'cancelled']
-            : [
-                  row.particulars,
-                  row.document_type,
-                  row.office_name,
-                  money(row.amount),
-                  row.payee_name,
-                  row.date_check,
-                  row.dv_number,
-                  row.payee_email,
-                  row.check_number,
-              ];
-
-        text = parts.join(' ').toLowerCase();
-        textCache.set(row, text);
-    }
-    return text;
-};
-
-const terms = computed(() => filters.query.toLowerCase().split(/\s+/).filter(Boolean));
-
-const matches = computed(() =>
-    Object.fromEntries(
-        tabs.map((t) => [
-            t.key,
-            (props.groups[t.key] ?? []).filter((row) =>
-                terms.value.every((term) => searchText(row).includes(term)),
-            ),
-        ]),
-    ),
-);
-
 /* ----- Receive / advise (release and cancel have their own dialogs below) ----- */
 const processing = ref(null);
 const notice = ref('');
@@ -167,10 +190,8 @@ function showNotice(message) {
     noticeTimer = setTimeout(() => (notice.value = ''), 6000);
 }
 
-// The tab a voucher lands in after each button. The controller sorts that tab newest first,
-// so showing its page 1 puts the moved voucher at the top of the screen.
-const MOVES_TO = { receive: 'received', advise: 'to be advise' };
-
+// The moved voucher leaves this tab; the server answers with the same tab and page
+// (or the last page when this one no longer exists), so nothing else is needed here.
 function act(row, action) {
     if (processing.value !== null) return;
     processing.value = row.id;
@@ -180,9 +201,6 @@ function act(row, action) {
         { action },
         {
             preserveScroll: true,
-            onSuccess: () => {
-                if (MOVES_TO[action]) pages[MOVES_TO[action]] = 1;
-            },
             onError: (errors) =>
                 showNotice(errors.voucher || 'Something went wrong. Please try again.'),
             onFinish: () => (processing.value = null),
@@ -190,20 +208,16 @@ function act(row, action) {
     );
 }
 
-/* ----- Page 1 after the Release and Cancel dialogs -----
-   Those dialogs save by themselves, so the page cannot hook their success. Instead it
-   remembers which tab the voucher was in when the dialog opened and, once the dialog has
-   closed, looks again. If the voucher now sits in another tab (released, or cancelled into
-   "Released and Cancelled"), that tab goes back to page 1. Closing with Cancel or a refused
-   save leaves the voucher where it was, so nothing changes then. */
-function tabOf(id) {
-    return tabs.find((t) => (props.groups[t.key] ?? []).some((r) => r.id === id))?.key ?? null;
-}
-
+/* ----- Page 1 of "Released and Cancelled" after the Release and Cancel dialogs -----
+   Those dialogs save by themselves, so the page cannot hook their success. It remembers which
+   voucher the dialog was opened for and, once the dialog has closed, looks again. If that voucher
+   is no longer in the rows on screen, it was moved (released, or cancelled into "Released and
+   Cancelled"), so the page goes to page 1 of that tab, where the newest voucher is at the top.
+   Closing with Cancel or a refused save leaves the voucher where it was, so nothing changes then. */
 let pendingMove = null;
 
 function trackMove(row) {
-    pendingMove = { id: row.id, from: tabOf(row.id) };
+    pendingMove = { id: row.id };
 }
 
 function settleMove() {
@@ -211,8 +225,10 @@ function settleMove() {
     pendingMove = null;
     if (!move) return;
 
-    const now = tabOf(move.id);
-    if (now && now !== move.from) pages[now] = 1;
+    if (props.groups.rows.some((r) => r.id === move.id)) return;
+
+    active.value = 'release';
+    request({ tab: 'release', page: 1, perPage: filters.perPage, search: filters.query });
 }
 
 /* ----- Sign out (was an Inertia <Link method="post" as="button">) ----- */
@@ -265,16 +281,15 @@ watch(
     },
 );
 
-/* ----- Batch dialog ("Receive Batch" / "Advise Batch" / "Release Batch" buttons) ----- */
+/* ----- Batch dialog ("Receive Batch" / "Advise Batch" / "Release Batch" buttons) -----
+   batchGroups is a lazy prop: it is loaded every time the dialog opens (so it is fresh after a save),
+   and the auto-refresh keeps it up to date only while the dialog is open. */
 const batchDialog = ref(null);
 
 function openBatchDialog() {
-    batchDialog.value?.open(active.value);
-}
+    batchDialog.value?.open(applied.value.tab);
 
-// after a successful batch: show page 1 of the tab the vouchers moved to
-function onBatchMoved(tabKey) {
-    if (tabKey in pages) pages[tabKey] = 1;
+    request(shown(), { only: ['groups', 'batchGroups'] });
 }
 
 /* ----- Excel export dialog ("Export Excel" button of the Released tab) ----- */
@@ -284,31 +299,32 @@ function openExportDialog() {
     exportDialog.value?.open();
 }
 
-/* ----- Auto-refresh: reloads only the `groups` prop ----- */
+/* ----- Auto-refresh: reloads what is on screen (same tab, search and page; never page 1) ----- */
 const REFRESH_MS = 3000;
 let refreshing = false;
 let refreshTimer;
 
 function refresh() {
-    // skip when the browser tab isn't visible, while a button press is being saved,
-    // or while a dialog is open (its own reload must not be interrupted)
+    // skip when the browser tab isn't visible, while a button press or a page change is being saved,
+    // or while a dialog is open (its own reload must not be interrupted).
+    // The batch dialog is the exception: it stays open and its list is refreshed, except while it saves.
     if (
         document.hidden ||
         refreshing ||
+        busy.value ||
         processing.value !== null ||
         checkDialog.value?.isOpen ||
         amountDialog.value?.isOpen ||
         releaseDialog.value?.isOpen ||
         cancelDialog.value?.isOpen ||
-        batchDialog.value?.isOpen ||
-        exportDialog.value?.isOpen
+        exportDialog.value?.isOpen ||
+        batchDialog.value?.saving
     ) {
         return;
     }
 
-    router.reload({
-        only: ['groups'],
-        preserveScroll: true,
+    request(shown(), {
+        only: batchDialog.value?.isOpen ? ['groups', 'batchGroups'] : ['groups'],
         onStart: () => (refreshing = true),
         onFinish: () => (refreshing = false),
     });
@@ -321,6 +337,13 @@ const onVisible = () => {
 onMounted(() => {
     refreshTimer = setInterval(refresh, REFRESH_MS);
     document.addEventListener('visibilitychange', onVisible);
+
+    // A fresh visit arrives with what the URL says. If this browser tab remembers another tab,
+    // search or rows per page, ask the server for those. With F5 both are equal, so the page you are on stays.
+    const a = applied.value;
+    if (active.value !== a.tab || filters.query !== a.search || filters.perPage !== a.per_page) {
+        request({ tab: active.value, page: 1, perPage: filters.perPage, search: filters.query });
+    }
 });
 
 onBeforeUnmount(() => {
@@ -380,15 +403,15 @@ onBeforeUnmount(() => {
                     :aria-selected="active === t.key"
                     :elevation="active === t.key ? 6 : 2"
                     :style="{ '--tone': t.tone }"
-                    @click="active = t.key"
-                    @keydown.enter.prevent="active = t.key"
-                    @keydown.space.prevent="active = t.key"
+                    @click="selectTab(t.key)"
+                    @keydown.enter.prevent="selectTab(t.key)"
+                    @keydown.space.prevent="selectTab(t.key)"
                 >
                     <span class="bar" aria-hidden="true"></span>
-                    <span class="count">{{ groups[t.key]?.length ?? 0 }}</span>
+                    <span class="count">{{ counts[t.key]?.total ?? 0 }}</span>
                     <span class="name">{{ t.label }}</span>
                     <span class="hint">{{ t.hint }}</span>
-                    <span v-if="terms.length" class="found">{{ matches[t.key].length }} found</span>
+                    <span v-if="hasSearch" class="found">{{ counts[t.key]?.found ?? 0 }} found</span>
                 </v-card>
             </div>
 
@@ -440,17 +463,19 @@ onBeforeUnmount(() => {
 
             <!-- keyed by tab so the panel fades in again when you switch -->
             <VoucherPanel
-                :key="active"
-                :tab-key="activeTab.key"
-                :slug="activeTab.slug"
-                :label="activeTab.label"
-                :tone="activeTab.tone"
-                :rows="matches[active]"
-                :total="groups[active]?.length ?? 0"
-                :empty-text="activeTab.empty"
-                v-model:page="pages[active]"
-                :per-page="filters.perPage"
+                :key="shownTab.key"
+                :tab-key="shownTab.key"
+                :slug="shownTab.slug"
+                :label="shownTab.label"
+                :tone="shownTab.tone"
+                :rows="groups.rows"
+                :total="counts[shownTab.key]?.total ?? 0"
+                :count="meta.total"
+                :empty-text="shownTab.empty"
+                :page="meta.current_page"
+                :per-page="meta.per_page"
                 :busy-id="processing"
+                @update:page="onPage"
                 @act="act"
                 @release="openReleaseDialog"
                 @cancel="openCancelDialog"
@@ -473,7 +498,7 @@ onBeforeUnmount(() => {
             <CancelVoucherDialog ref="cancelDialog" />
 
             <!-- v-dialog; opened from the "Receive Batch" / "Advise Batch" / "Release Batch" buttons -->
-            <BatchStatusDialog ref="batchDialog" :groups="groups" @moved="onBatchMoved" />
+            <BatchStatusDialog ref="batchDialog" :groups="batchGroups" />
 
             <!-- v-dialog; opened from the "Export Excel" button of the Released tab -->
             <ExportReportDialog ref="exportDialog" :doc-types="docTypes" />

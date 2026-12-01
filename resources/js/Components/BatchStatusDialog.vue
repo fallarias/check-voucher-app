@@ -298,7 +298,7 @@ function onClosed() {
 }
 
 // the page pauses its auto-refresh while isOpen is true
-defineExpose({ open, isOpen });
+defineExpose({ open, isOpen, saving: computed(() => form.processing) });
 </script>
 
 <template>

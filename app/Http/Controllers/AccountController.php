@@ -11,6 +11,15 @@ use Illuminate\Validation\Rule;
 
 class AccountController extends Controller
 {
+    /**
+     * Back to the page the request came from (Manage Accounts with its page, search and filter in the URL),
+     * so a save never sends the list back to page 1. Falls back to the plain page when there is no referer.
+     */
+    private function backToList()
+    {
+        return redirect()->back(fallback: route('display.admin_manage_accounts'));
+    }
+
     /** Add a new account (role: employee, status: Active) */
     public function store(Request $request)
     {
@@ -55,7 +64,7 @@ class AccountController extends Controller
             );
         });
 
-        return redirect()->route('display.admin_manage_accounts')->with('success', 'Account created.');
+        return $this->backToList()->with('success', 'Account created.');
     }
 
     public function resetPassword(Request $request, User $user)
@@ -85,7 +94,7 @@ class AccountController extends Controller
             );
         });
 
-        return redirect()->route('display.admin_manage_accounts')->with('success', 'Password updated.');
+        return $this->backToList()->with('success', 'Password updated.');
     }
 
     /** Activate / deactivate */
@@ -113,6 +122,6 @@ class AccountController extends Controller
             );
         });
 
-        return redirect()->route('display.admin_manage_accounts')->with('success', 'Account status updated.');
+        return $this->backToList()->with('success', 'Account status updated.');
     }
 }

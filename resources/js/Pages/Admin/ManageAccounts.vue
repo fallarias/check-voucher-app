@@ -1,24 +1,43 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { PER_PAGE_OPTIONS, useListFilters } from '@/composables/useListFilters';
 import Swal from 'sweetalert2';
 
-// Props from Admin\AccountController@index:
-//   users: { id, name, email, role, status, is_me }[]
+// Props from PageController@admin_manage_accounts_display (paged and searched on the server):
+//   users: {
+//     rows:    the accounts of the CURRENT page only: { id, name, email, role, status, is_me }[]
+//     counts:  { all, active, inactive, admin }   for the filter cards, always the whole table
+//     meta:    { total, current_page, per_page, last_page, from, to }   total = rows matching search + filter
+//     applied: { search, per_page, filter, page }   what the server used for this page
+//   }
 //   done:  string | null   (message flashed after a successful action)
 //   today: string
 const props = defineProps({
-    users: { type: Array, default: () => [] },
+    users: {
+        type: Object,
+        default: () => ({
+            rows: [],
+            counts: { all: 0, active: 0, inactive: 0, admin: 0 },
+            meta: { total: 0, current_page: 1, per_page: 10, last_page: 1, from: null, to: null },
+            applied: { search: '', per_page: 10, filter: 'all', page: 1 },
+        }),
+    },
     done: { type: String, default: null },
     today: { type: String, default: '' },
 });
 
+const meta = computed(() => props.users.meta);
+const applied = computed(() => props.users.applied);
+const counts = computed(() => props.users.counts);
+
 // sessionStorage key of the saved search text + rows per page (used by useListFilters)
 const FILTERS_KEY = 'accountFilters';
 
-const { filters, searchBox, page, matchesTerms, paginate } = useListFilters(FILTERS_KEY);
+// filters.query / filters.perPage are remembered while this browser tab stays open;
+// searchBox is what is typed. (The browser-side filtering helpers of the composable are not used any more.)
+const { filters, searchBox } = useListFilters(FILTERS_KEY);
 
 /* ----- Clearing the search -----
    Empties the typed text and the applied search, so the table shows the full list again.
@@ -39,76 +58,124 @@ function forgetSearch() {
     }
 }
 
+/* ----- Asking the server for a page -----
+   Same page, same component: Inertia keeps it alive (preserveState), keeps the scroll position and
+   replaces the history entry, so paging and typing do not fill the Back button. The page, search and
+   filter live in the URL, so the dialogs' redirect (back) returns to exactly this view. */
+function visit({ page, perPage, search, filter }) {
+    const params = { page, per_page: perPage };
+    if (search) params.search = search;
+    if (filter && filter !== 'all') params.filter = filter;
+
+    router.get(route('display.admin_manage_accounts'), params, {
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+        only: ['users'],
+    });
+}
+
+// Page or rows-per-page changed in the table / pager: keep the search and filter the server is showing
+function goTo({ page, perPage }) {
+    visit({ page, perPage, search: applied.value.search, filter: applied.value.filter });
+}
+
+// v-data-table-server also reports its own state when it starts and when props change;
+// only a real difference from what the server sent is a request
+function onOptions(options) {
+    if (options.page === meta.value.current_page && options.itemsPerPage === meta.value.per_page) return;
+
+    goTo({ page: options.page, perPage: options.itemsPerPage });
+}
+
+function onPage(p) {
+    if (p === meta.value.current_page) return;
+
+    goTo({ page: p, perPage: meta.value.per_page });
+}
+
+/* ----- Search: about 300 ms after the last key press, always back to page 1 ----- */
+let searchTimer;
+
+watch(searchBox, (typed) => {
+    clearTimeout(searchTimer);
+
+    searchTimer = setTimeout(() => {
+        const q = String(typed ?? '').trim();
+        if (q === applied.value.search) return;
+
+        visit({ page: 1, perPage: filters.perPage, search: q, filter: applied.value.filter });
+    }, 300);
+});
+
+// The search field can send null when it is cleared; the composable expects a string
+const onSearch = (v) => (searchBox.value = v ?? '');
+
+// Rows per page changed in the toolbar: back to page 1
+watch(
+    () => filters.perPage,
+    (n) => {
+        if (n === meta.value.per_page) return;
+
+        visit({ page: 1, perPage: n, search: applied.value.search, filter: applied.value.filter });
+    },
+);
+
+// A fresh visit (or F5) arrives with what the URL says. If the remembered search / rows per page of this
+// tab are different (for example the saved rows per page, with a plain URL), ask the server for them.
+// With F5 on a page that has a search, both are equal, so the page you are on stays.
+onMounted(() => {
+    if (filters.query !== applied.value.search || filters.perPage !== meta.value.per_page) {
+        visit({ page: 1, perPage: filters.perPage, search: filters.query, filter: applied.value.filter });
+    }
+});
+
 /* ----- Rows ----- */
 function initials(s) {
     const parts = String(s).trim().split(/[\s@._-]+/).filter(Boolean);
     return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '?';
 }
 
+// Row numbers run down the whole result list, so page 2 starts at 11, 21, ...
 const rows = computed(() =>
-    props.users.map((u) => {
+    props.users.rows.map((u, i) => {
         const label = (u.name ?? '').trim() !== '' ? u.name : u.email;
         return {
             ...u,
+            n: (meta.value.from ?? 1) + i,
             label,
             initials: initials(label),
             isActive: String(u.status).toLowerCase() === 'active',
             isAdmin: String(u.role).toLowerCase() === 'admin',
-            text: `${label} ${u.email} ${u.role}`.toLowerCase(),
         };
     }),
 );
 
-/* ----- Filter cards ----- */
-const card = ref('all'); // all | active | inactive | admin
-watch(card, () => (page.value = 1));
+/* ----- Filter cards (the server counts them and filters the list) ----- */
+const card = ref(applied.value.filter); // all | active | inactive | admin
 
-// Clicking a card works like a tab: it also empties the search
+// The server answered with another filter than the highlighted card: follow it
+watch(
+    () => applied.value.filter,
+    (v) => (card.value = v),
+);
+
+// Clicking a card: back to page 1 of that filter (the search stays)
 function selectCard(key) {
+    if (key === card.value) return;
+
     card.value = key;
+    visit({ page: 1, perPage: filters.perPage, search: applied.value.search, filter: key });
 }
 
-const cards = computed(() => {
-    const total = rows.value.length;
-    const active = rows.value.filter((r) => r.isActive).length;
-    const admins = rows.value.filter((r) => r.isAdmin).length;
+const cards = computed(() => [
+    { key: 'all', label: 'All accounts', hint: 'Every user', count: counts.value.all, tone: 'var(--navy)' },
+    { key: 'active', label: 'Active', hint: 'Can sign in', count: counts.value.active, tone: 'var(--completed)' },
+    { key: 'inactive', label: 'Inactive', hint: 'Sign-in blocked', count: counts.value.inactive, tone: 'var(--muted)' },
+    { key: 'admin', label: 'Admins', hint: 'Can manage accounts', count: counts.value.admin, tone: 'var(--waiting)' },
+]);
 
-    return [
-        { key: 'all', label: 'All accounts', hint: 'Every user', count: total, tone: 'var(--navy)' },
-        { key: 'active', label: 'Active', hint: 'Can sign in', count: active, tone: 'var(--completed)' },
-        { key: 'inactive', label: 'Inactive', hint: 'Sign-in blocked', count: total - active, tone: 'var(--muted)' },
-        { key: 'admin', label: 'Admins', hint: 'Can manage accounts', count: admins, tone: 'var(--waiting)' },
-    ];
-});
-
-const filtered = computed(() =>
-    rows.value.filter((r) => {
-        const byCard =
-            card.value === 'all' ||
-            (card.value === 'admin' ? r.isAdmin : card.value === 'active' ? r.isActive : !r.isActive);
-        return byCard && matchesTerms(r.text);
-    }),
-);
-
-// pages / current page / first row index of the filtered list
-const view = computed(() => paginate(filtered.value));
-
-/* ----- Table (v-data-table gets the whole filtered list and cuts the page itself) -----
-   Row numbers run down the whole result list, so page 2 starts at 11, 21, ... */
-const numbered = computed(() => filtered.value.map((r, i) => ({ ...r, n: i + 1 })));
-
-// If rows disappear (search, filter card) and the page no longer exists, step back
-watch(
-    () => view.value.current,
-    (v) => {
-        if (v !== page.value) page.value = v;
-    },
-    { immediate: true },
-);
-
-// The search field can send null when it is cleared; the composable expects a string
-const onSearch = (v) => (searchBox.value = v ?? '');
-
+/* ----- Table (v-data-table-server shows exactly the rows the server sent) ----- */
 // Sorting is off on every column: the order is exactly what the controller sent
 const col = (title, key, cls) => ({
     title,
@@ -128,10 +195,9 @@ const headers = [
 ];
 
 const info = computed(() => {
-    const total = filtered.value.length;
-    const to = Math.min(view.value.start + filters.perPage, total);
-    let text = `Showing ${view.value.start + 1}–${to} of ${total}`;
-    if (total !== rows.value.length) text += ` (filtered from ${rows.value.length})`;
+    const { from, to, total } = meta.value;
+    let text = `Showing ${from ?? 0}–${to ?? 0} of ${total}`;
+    if (total !== counts.value.all) text += ` (filtered from ${counts.value.all})`;
     return text;
 });
 
@@ -178,6 +244,8 @@ async function setStatus(user, status) {
 
     busyId.value = user.id;
 
+    // The controller sends the browser back to this same URL (page, search and filter included).
+    // If the account no longer fits the filter and the page is now empty, the server moves to the last page.
     router.put(
         route('admin.accounts.status', user.id),
         { status },
@@ -276,6 +344,7 @@ function submitAdd() {
 
 onBeforeUnmount(() => {
     clearTimeout(noticeTimer);
+    clearTimeout(searchTimer);
 
     // leaving this page (logout or another page): the next visit starts with an empty search
     forgetSearch();
@@ -360,23 +429,24 @@ onBeforeUnmount(() => {
             <div class="panel-head">
                 <i class="dot"></i>
                 <h2>All accounts</h2>
-                <span>{{ rows.length }} total</span>
+                <span>{{ counts.all }} total</span>
             </div>
 
-            <div v-if="rows.length === 0" class="empty">No records found!</div>
+            <div v-if="counts.all === 0" class="empty">No records found!</div>
 
-            <v-data-table
+            <v-data-table-server
                 v-else
                 class="vtable"
                 :headers="headers"
-                :items="numbered"
+                :items="rows"
+                :items-length="meta.total"
                 item-value="id"
-                :page="view.current"
-                :items-per-page="filters.perPage"
+                :page="meta.current_page"
+                :items-per-page="meta.per_page"
                 :mobile="false"
                 density="comfortable"
                 hover
-                @update:page="page = $event"
+                @update:options="onOptions"
             >
                 <template #item.account="{ item: r }">
                     <div class="who" :class="{ off: !r.isActive }">
@@ -449,23 +519,23 @@ onBeforeUnmount(() => {
                 </template>
 
                 <template #bottom>
-                    <div v-if="filtered.length > 0" class="pager">
+                    <div v-if="meta.total > 0" class="pager">
                         <span class="pager-info">{{ info }}</span>
                         <v-pagination
                             class="pager-nav"
-                            :model-value="view.current"
-                            :length="view.pages"
+                            :model-value="meta.current_page"
+                            :length="meta.last_page"
                             :total-visible="5"
                             density="comfortable"
                             variant="outlined"
                             rounded="lg"
                             active-color="primary"
                             active-variant="flat"
-                            @update:model-value="page = $event"
+                            @update:model-value="onPage"
                         />
                     </div>
                 </template>
-            </v-data-table>
+            </v-data-table-server>
         </v-card>
 
         <!-- Add account popup -->
