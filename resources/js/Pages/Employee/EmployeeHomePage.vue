@@ -323,8 +323,13 @@ function refresh() {
         return;
     }
 
+    // Background refresh only: silent (no blue progress bar). Tabs, paging, search and the
+    // dialogs still use request() without showProgress, so they keep the progress bar.
     request(shown(), {
         only: batchDialog.value?.isOpen ? ['groups', 'batchGroups'] : ['groups'],
+        showProgress: false,
+        preserveScroll: true,
+        preserveState: true,
         onStart: () => (refreshing = true),
         onFinish: () => (refreshing = false),
     });
