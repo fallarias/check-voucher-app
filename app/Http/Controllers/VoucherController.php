@@ -179,10 +179,10 @@ class VoucherController extends Controller
     ];
 
     /** Vouchers in these statuses can get a check number (Processing + To Be Advise). */
-    private const CHECKABLE_STATUSES = ['received', 'to be advise'];
+    private const CHECKABLE_STATUSES = ['received', 'to be advise', 'release'];
 
     /** Vouchers in these statuses can be cancelled (Processing + To Be Advise). */
-    private const CANCELLABLE_STATUSES = ['received', 'to be advise'];
+    private const CANCELLABLE_STATUSES = ['received', 'to be advise', 'release'];
 
     /**
      * Moves a voucher one step. For "release" the dialog can also send:
