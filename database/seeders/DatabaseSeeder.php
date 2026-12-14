@@ -35,6 +35,13 @@ class DatabaseSeeder extends Seeder
             'Roldan T. Aceitunas', 'Mary Grace E. Hollesca', 'Glenda S. Azogue'
         ];
 
+        $this->call([
+            DocumentsSeeder::class,
+            FundsSeeder::class,
+            OfficesSeeder::class,
+            VouchersSeeder::class,
+        ]);
+
         foreach ($names as $name) {
             User::updateOrInsert([
                 'name'           => $name,

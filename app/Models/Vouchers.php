@@ -23,6 +23,7 @@ class Vouchers extends Model
         'dv_number',
         'is_cancelled',
         'date_check',
+        'date_voucher'
     ];
 
     protected $casts = [

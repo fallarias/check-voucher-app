@@ -28,7 +28,8 @@ return new class extends Migration
             $table->string('check_number')->nullable();
             $table->string('dv_number');
             $table->boolean('is_cancelled')->default(false);
-            $table->timestamp('date_check');
+            $table->timestamp('date_check')->nullable();
+            $table->date('date_voucher');
             $table->timestamps();
 
             $table->foreign('document_id')->references('id')->on('documents')->onDelete('cascade');

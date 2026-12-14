@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  * - dv_number: for each prefix the highest existing number is found, and numbering
  *   continues from the next one (0001, 0002, ... with leading zeros).
  * - check_number is filled only for "release". new_amount stays empty.
- * - date_check is filled on every row because the column is NOT NULL in the migration.
+ * - date_voucher is filled on every row because the column is NOT NULL in the migration.
  * - Every row whose dv_number already exists is skipped. Because numbering continues from the
  *   highest existing number, running the seeder again adds another 280 vouchers.
  *
@@ -314,7 +314,7 @@ class VouchersSeeder extends Seeder
                 'check_number' => null, // filled below, release only
                 'dv_number'    => $dv,
                 // NOT NULL column, so every status gets a date
-                'date_check'   => $base->copy()->addWeekdays(mt_rand(0, 14))->format('Y-m-d H:i:s'),
+                'date_voucher'   => $base->copy()->addWeekdays(mt_rand(0, 14))->format('Y-m-d H:i:s'),
             ];
         }
 

@@ -46,7 +46,7 @@ class VoucherController extends Controller
             'items.*.particulars'     => ['required', 'string'],
             'items.*.payee_name'      => ['required', 'string', 'max:255'],
             'items.*.payee_email'     => ['required', 'email', 'max:255'],
-            'items.*.date_check'      => ['required', 'date'],
+            'items.*.date_voucher'    => ['required', 'date'],
             'items.*.dv_number'       => ['required', 'string', 'max:255'],
         ], [
             'id_number.required'             => 'Please input a valid ID number!',
@@ -59,7 +59,7 @@ class VoucherController extends Controller
             'items.*.amount.min'             => 'Please input a valid amount!',
             'items.*.particulars.required'   => 'Please input a valid particulars!',
             'items.*.payee_name.required'    => 'Please input a valid payee name!',
-            'items.*.date_check.required'    => 'Please input a valid date!',
+            'items.*.date_voucher.required'  => 'Please input a valid date!',
             'items.*.dv_number.required'     => 'Please input a valid DV Number!',
         ]);
 
@@ -96,7 +96,7 @@ class VoucherController extends Controller
                     'payee_name'   => trim($item['payee_name']),
                     'payee_email'  => $item['payee_email'],
                     'status'       => 'waiting',
-                    'date_check'   => $item['date_check'],
+                    'date_voucher'   => $item['date_voucher'],
                     'dv_number'    => trim($item['dv_number']),
                 ]);
 

@@ -38,7 +38,7 @@ const blankItem = () => ({
     payee_name: '',
     payee_email: '',
     dv_number: '',
-    date_check: '',
+    date_voucher: '',
 });
 
 const form = useForm({
@@ -306,12 +306,12 @@ onBeforeUnmount(() => clearTimeout(hideTimer));
 
                                 <div class="grid">
                                     <div class="field">
-                                        <label :for="`date_check_${item.key}`">Date Check</label>
+                                        <label :for="`date_voucher_${item.key}`">Date Voucher</label>
                                         <v-text-field
-                                            :id="`date_check_${item.key}`"
-                                            v-model="item.date_check"
+                                            :id="`date_voucher_${item.key}`"
+                                            v-model="item.date_voucher"
                                             type="date"
-                                            :error="itemError(i, 'date_check')"
+                                            :error="itemError(i, 'date_voucher')"
                                         />
                                     </div>
 
