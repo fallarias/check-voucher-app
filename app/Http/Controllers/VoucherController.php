@@ -549,31 +549,57 @@ class VoucherController extends Controller
         return redirect()->route('display.employee_homepage');
     }
 
+    /** Shown when a row has only one of check number / check date. */
+    private const BOTH_NEEDED = 'Check number and check date are both needed.';
+
     /**
-     * Saves check numbers typed in the "Add Check Number" dialog.
+     * Saves check numbers and check dates typed in the "Add Check Number" dialog.
      * Payload: checks = { "<voucher id>": "<check number>", ... }
+     *          dates  = { "<voucher id>": "<check date Y-m-d>", ... }   (saved to `date_check`)
      *
-     * All or nothing: if any row has a problem, nothing is saved and the errors
-     * come back keyed "checks.<voucher id>" so the dialog can mark that row.
+     * Every voucher needs BOTH values. All or nothing: if any row has a problem, nothing is
+     * saved and the errors come back keyed "checks.<voucher id>" / "dates.<voucher id>" so the
+     * dialog can mark that row. `date_voucher` is never touched.
      */
     public function saveCheckNumbers(Request $request)
     {
+        // Give both lists the same voucher ids, so a row that sent only one value is refused too
+        $checks = $request->input('checks');
+        $dates  = $request->input('dates');
+        $checks = is_array($checks) ? $checks : [];
+        $dates  = is_array($dates) ? $dates : [];
+        $blank  = array_fill_keys(array_keys($checks + $dates), null);
+
+        $request->merge([
+            'checks' => $checks + $blank,
+            'dates'  => $dates + $blank,
+        ]);
+
         $data = $request->validate([
             'checks'   => ['required', 'array', 'min:1', 'max:500'],
-            'checks.*' => ['required', 'string', 'regex:/^[0-9]{1,20}$/'],
+            'checks.*' => ['bail', 'required', 'string', 'regex:/^[0-9]{1,20}$/'],
+            'dates'    => ['required', 'array', 'max:500'],
+            // date_check is a TIMESTAMP column, so the year has to stay inside what MySQL accepts
+            'dates.*'  => ['bail', 'required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2037-12-31'],
         ], [
-            'checks.required'   => 'Type at least one check number.',
-            'checks.min'        => 'Type at least one check number.',
-            'checks.max'        => 'You can save up to 500 check numbers at a time.',
-            'checks.*.required' => 'Please input a valid check number!',
-            'checks.*.regex'    => 'Digits only, up to 20 characters.',
+            'checks.required'          => 'Type at least one check number and check date.',
+            'checks.min'               => 'Type at least one check number and check date.',
+            'checks.max'               => 'You can save up to 500 check numbers at a time.',
+            'checks.*.required'        => self::BOTH_NEEDED,
+            'checks.*.regex'           => 'Digits only, up to 20 characters.',
+            'dates.required'           => self::BOTH_NEEDED,
+            'dates.*.required'         => self::BOTH_NEEDED,
+            'dates.*.date_format'      => 'Please input a valid check date!',
+            'dates.*.after_or_equal'   => 'Please input a valid check date!',
+            'dates.*.before_or_equal'  => 'Please input a valid check date!',
         ]);
 
         // voucher id => check number (string, spaces trimmed)
         $checks = array_map(fn ($n) => trim((string) $n), $data['checks']);
+        $dates  = $data['dates']; // voucher id => 'Y-m-d'
         $userId = $request->user()->id;
 
-        DB::transaction(function () use ($checks, $userId) {
+        DB::transaction(function () use ($checks, $dates, $userId) {
             // Lock the rows so nobody else can fill them in while we check
             $vouchers = Vouchers::whereIn('id', array_keys($checks))
                 ->lockForUpdate()
@@ -638,9 +664,12 @@ class VoucherController extends Controller
             }
 
             foreach ($checks as $id => $number) {
-                $vouchers->get($id)->update(['check_number' => $number]);
+                $vouchers->get($id)->update([
+                    'check_number' => $number,
+                    'date_check'   => $dates[$id],
+                ]);
 
-                AuditLogs::checkNumberAdded($id, $userId, $number);
+                AuditLogs::checkNumberAdded($id, $userId, $number, $dates[$id]);
             }
         });
 

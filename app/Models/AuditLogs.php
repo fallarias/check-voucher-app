@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 
 class AuditLogs extends Model
@@ -43,9 +44,14 @@ class AuditLogs extends Model
         return self::add('Voucher is ready for release and claiming by the payee.', 'Releasing', $voucherId, $userId);
     }
 
-    public static function checkNumberAdded(int $voucherId, int $userId, string $checkNumber): self
+    /** $checkDate is 'Y-m-d', or null when the check number was saved without one (release dialog). */
+    public static function checkNumberAdded(int $voucherId, int $userId, string $checkNumber, ?string $checkDate = null): self
     {
-        return self::add("Check number {$checkNumber} added to the voucher.", 'Check Number', $voucherId, $userId);
+        $dated = $checkDate !== null && $checkDate !== ''
+            ? ' (check date ' . Carbon::createFromFormat('Y-m-d', $checkDate)->format('M d, Y') . ')'
+            : '';
+
+        return self::add("Check number {$checkNumber}{$dated} added to the voucher.", 'Check Number', $voucherId, $userId);
     }
 
     public static function amountChanged(int $voucherId, int $userId, float $from, float $to): self

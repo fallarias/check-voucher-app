@@ -22,21 +22,44 @@ const notice = ref(''); // shown above the list
 
 // ids of the rows that live in the "Entered values" card, in the order they were moved there.
 // A row is either in the main list or in this card, never in both.
+// Only a row with BOTH a check number and a check date can be in the card.
 const entered = ref([]);
 const flashId = ref(null); // the card entry that is growing / glowing right now
 
-// checks: { [voucher id]: "7569" }  (kept while you edit, also after an error)
-const form = useForm({ checks: {} });
+// ids of the rows that were left with only one of the two values (they show the "both" message)
+const incomplete = ref(new Set());
 
+// checks: { [voucher id]: "7569" }, dates: { [voucher id]: "2026-12-14" }
+// (kept while you edit, also after an error)
+const form = useForm({ checks: {}, dates: {} });
+
+const NEED_BOTH = 'Check number and check date are both needed.';
 const SEARCH_DELAY_MS = 300;
 const FLASH_MS = 2000;
 const collator = new Intl.Collator(undefined, { numeric: true });
 const keyOf = (s) => String(s ?? '').trim().toLowerCase();
-const hasTyped = (id) => String(form.checks[id] ?? '').trim() !== '';
+
+const hasCheck = (id) => String(form.checks[id] ?? '').trim() !== '';
+const hasDate = (id) => String(form.dates[id] ?? '') !== '';
+const hasAny = (id) => hasCheck(id) || hasDate(id);
+const isComplete = (id) => hasCheck(id) && hasDate(id);
+const isHalf = (id) => hasAny(id) && !isComplete(id);
+
+// The message under one input. field = 'checks' | 'dates'
+function errorFor(id, field) {
+    const error = form.errors[`${field}.${id}`];
+    if (error) return error;
+    if (!incomplete.value.has(id)) return '';
+
+    const missing = field === 'checks' ? !hasCheck(id) : !hasDate(id);
+    return missing ? NEED_BOTH : '';
+}
+
+const isBad = (id) => errorFor(id, 'checks') !== '' || errorFor(id, 'dates') !== '';
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 // same breakpoint as the CSS: the card sits below the popup
-const isNarrow = () => window.matchMedia('(max-width: 1050px)').matches;
+const isNarrow = () => window.matchMedia('(max-width: 1150px)').matches;
 
 /* ----- DV No. helpers -----
    A DV number can have any number of parts, so nothing here depends on how many there are.
@@ -279,13 +302,15 @@ async function keepStable(change) {
 }
 
 /* ----- Moving rows between the main list and the card -----
-   A row moves to the card when you LEAVE its input (click away, Tab or Enter), never while
-   you type. A card entry whose input is empty leaves the card when you click away.
+   A row moves to the card when you LEAVE THE ROW (click away, Tab or Enter) with both the check
+   number and the check date filled, never while you type. Going from one input of a row to the
+   other is not leaving it. A row left with only one of the two stays on the left and says so.
+   A card entry that loses one of its values goes back to the left when you leave it.
    If the mouse button is still down while the focus changes (you are clicking into another
    input), the move waits until the button is released, so the click lands on the row you
    aimed at. */
-const pendingIn = new Map(); // voucher id -> the input that was left (main list)
-const pendingOut = new Map(); // voucher id -> the input that was left (card, empty)
+const pendingIn = new Map(); // voucher id -> the table row that was left (main list)
+const pendingOut = new Map(); // voucher id -> the card entry that was left
 let pointerDown = false;
 let failSafe;
 
@@ -302,23 +327,25 @@ function schedule() {
 async function settle() {
     const active = document.activeElement;
 
-    // an input that still has focus (the whole window lost focus) is not "left"
-    const moveIn = [...pendingIn]
-        .filter(([id, el]) => el !== active && hasTyped(id) && !enteredSet.value.has(id))
-        .map(([id]) => id);
-    const moveOut = [...pendingOut]
-        .filter(([id, el]) => el !== active && !hasTyped(id) && enteredSet.value.has(id))
-        .map(([id]) => id);
+    // a row that still holds the focus (other input, or the whole window lost focus) is not "left"
+    const left = (map) => [...map].filter(([, el]) => !el.contains(active)).map(([id]) => id);
+    const fromMain = left(pendingIn);
+    const fromCard = left(pendingOut);
 
     pendingIn.clear();
     pendingOut.clear();
 
-    if (!moveIn.length && !moveOut.length) return;
+    const moveIn = fromMain.filter((id) => isComplete(id) && !enteredSet.value.has(id));
+    const moveOut = fromCard.filter((id) => !isComplete(id) && enteredSet.value.has(id));
+    const half = [...fromMain, ...moveOut].filter((id) => isHalf(id));
+
+    if (!moveIn.length && !moveOut.length && !half.length) return;
 
     await keepStable(() => {
         const next = entered.value.filter((id) => !moveOut.includes(id));
         for (const id of moveIn) if (!next.includes(id)) next.push(id);
         entered.value = next;
+        for (const id of half) incomplete.value.add(id);
     });
 
     // show the newest entry (no animation: the gold flash is only for searches)
@@ -346,42 +373,42 @@ onMounted(() => {
 });
 
 function onMainBlur(id, e) {
-    if (!hasTyped(id)) return;
-    pendingIn.set(id, e.target);
+    if (!hasAny(id)) {
+        incomplete.value.delete(id);
+        return;
+    }
+    pendingIn.set(id, e.target.closest('tr'));
     schedule();
 }
 
 function onCardBlur(id, e) {
-    if (hasTyped(id)) return;
-    pendingOut.set(id, e.target);
+    if (isComplete(id)) return;
+    pendingOut.set(id, e.target.closest('.entry'));
     schedule();
 }
 
-// Enter in a main list input: go to the next row's input (that move sends this row to the card)
+// Enter in a main list input: go to the next input (check number -> check date -> next row)
 function onEnterMain(e) {
-    let next = e.target.closest('tr')?.nextElementSibling;
-    while (next) {
-        const input = next.querySelector('input');
-        if (input) {
-            input.focus();
-            return;
-        }
-        next = next.nextElementSibling;
-    }
-    e.target.blur();
+    const inputs = [...(scroller.value?.querySelectorAll('tbody input') ?? [])];
+    const next = inputs[inputs.indexOf(e.target) + 1];
+
+    if (next) next.focus();
+    else e.target.blur();
 }
 
 // Enter in a card input: just leave it
 const onEnterCard = (e) => e.target.blur();
 
-// The "x": clear the value and take the entry out of the card (the row returns to the main list)
+// The "x": clear both values and take the entry out of the card (the row returns to the main list)
 function clearEntry(id) {
     pendingIn.delete(id);
     pendingOut.delete(id);
 
     keepStable(() => {
         form.checks[id] = '';
-        form.clearErrors(`checks.${id}`);
+        form.dates[id] = '';
+        form.clearErrors(`checks.${id}`, `dates.${id}`);
+        incomplete.value.delete(id);
         entered.value = entered.value.filter((x) => x !== id);
         if (flashId.value === id) flashId.value = null;
         notice.value = '';
@@ -391,14 +418,23 @@ function clearEntry(id) {
 function resetEntered() {
     pendingIn.clear();
     pendingOut.clear();
+    incomplete.value.clear();
     entered.value = [];
     flashId.value = null;
     clearTimeout(flashTimer);
 }
 
-/* ----- Typing check numbers (main list and card use the same rules) ----- */
-// Rows never move while typing, so the input keeps its focus. Digits only: when something
-// else was typed it is removed, and the cursor is put back where it was.
+/* ----- Typing (main list and card use the same rules) ----- */
+// Rows never move while typing, so the input keeps its focus.
+function edited(id, field) {
+    form.clearErrors(`${field}.${id}`);
+    if (!hasAny(id)) form.clearErrors(`checks.${id}`, `dates.${id}`);
+    incomplete.value.delete(id);
+    notice.value = '';
+}
+
+// Check number: digits only. When something else was typed it is removed, and the cursor is
+// put back where it was.
 function onCheckInput(id, e) {
     const input = e.target;
     const digits = input.value.replace(/\D/g, '').slice(0, 20);
@@ -418,56 +454,91 @@ function onCheckInput(id, e) {
     }
 
     form.checks[id] = digits;
-    form.clearErrors(`checks.${id}`);
-    notice.value = '';
+    edited(id, 'checks');
 }
 
-// Every row with a typed value, also the ones the search is hiding
-const typedCount = computed(() => allRows.value.filter((r) => hasTyped(r.id)).length);
+// Check date: the browser gives 'Y-m-d', or '' while the date is not complete
+function onDateInput(id, e) {
+    form.dates[id] = e.target.value;
+    edited(id, 'dates');
+}
+
+// Every row of the selected option, also the ones the search is hiding
+const completeCount = computed(() => allRows.value.filter((r) => isComplete(r.id)).length);
+const halfCount = computed(() => allRows.value.filter((r) => isHalf(r.id)).length);
 
 // The Document Type / Fund Name field stays locked while any value is typed
-const locked = computed(() => typedCount.value > 0);
+const locked = computed(() => allRows.value.some((r) => hasAny(r.id)));
 
+// number of ROWS with an error (one row can have two)
 const rowErrorCount = computed(
-    () => Object.keys(form.errors).filter((k) => k.startsWith('checks.')).length,
+    () =>
+        new Set(
+            Object.keys(form.errors)
+                .filter((k) => k.startsWith('checks.') || k.startsWith('dates.'))
+                .map((k) => k.split('.')[1]),
+        ).size,
 );
 
 const banner = computed(() => {
     if (notice.value) return notice.value;
-    if (form.errors.checks) return form.errors.checks;
+    if (form.errors.checks || form.errors.dates) return form.errors.checks || form.errors.dates;
     if (rowErrorCount.value) {
         return `Nothing was saved. Fix the ${rowErrorCount.value} row${rowErrorCount.value === 1 ? '' : 's'} marked below.`;
     }
     return '';
 });
 
+// After a refused save: show every row again and scroll to the first bad one
+async function showFirstBad() {
+    clearSearch();
+    await nextTick();
+    scrollToRow(scroller.value, 'tr.bad');
+    scrollToRow(cardScroller.value, '.entry.bad');
+}
+
 /* ----- Save: every typed row of the selected option, in one request ----- */
 function submit() {
     const checks = {};
+    const dates = {};
+    const half = [];
+
     for (const r of allRows.value) {
-        const v = String(form.checks[r.id] ?? '').trim();
-        if (v !== '') checks[r.id] = v;
+        if (!hasAny(r.id)) continue;
+
+        if (!isComplete(r.id)) {
+            half.push(r.id);
+            continue;
+        }
+
+        checks[r.id] = String(form.checks[r.id]).trim();
+        dates[r.id] = form.dates[r.id];
+    }
+
+    // one incomplete row stops the whole save, like any other row error
+    if (half.length) {
+        notice.value = '';
+        for (const id of half) {
+            form.setError(`${hasCheck(id) ? 'dates' : 'checks'}.${id}`, NEED_BOTH);
+        }
+        showFirstBad();
+        return;
     }
 
     if (Object.keys(checks).length === 0) {
-        notice.value = 'Type at least one check number.';
+        notice.value = 'Type at least one check number and check date.';
         return;
     }
 
     notice.value = '';
 
-    form.transform(() => ({ checks })).post(route('vouchers.check_numbers'), {
+    form.transform(() => ({ checks, dates })).post(route('vouchers.check_numbers'), {
         preserveScroll: true,
         preserveState: true,
         // reload the tables, and keep the dialog list when the save is refused
         only: ['groups', 'checkables'],
         onSuccess: () => close(),
-        onError: async () => {
-            clearSearch();
-            await nextTick();
-            scrollToRow(scroller.value, 'tr.bad');
-            scrollToRow(cardScroller.value, '.entry.bad');
-        },
+        onError: showFirstBad,
     });
 }
 
@@ -528,7 +599,7 @@ defineExpose({ open, isOpen });
     <v-dialog
         v-model="show"
         persistent
-        max-width="1150"
+        max-width="1240"
         scrim="#0d1b38"
         opacity="0.55"
         @after-enter="onEntered"
@@ -540,7 +611,10 @@ defineExpose({ open, isOpen });
                 <form @submit.prevent="submit" autocomplete="off" novalidate>
                     <div class="popup-head">
                         <h3 id="check-title">Add check numbers</h3>
-                        <p>Processing and To Be Advise vouchers that have no check number yet.</p>
+                        <p>
+                            Processing and To Be Advise vouchers that have no check number yet. Fill in
+                            both the check number and the check date.
+                        </p>
                     </div>
 
                     <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
@@ -564,7 +638,7 @@ defineExpose({ open, isOpen });
                             hide-details
                         />
                         <small v-if="locked" class="lock-note">
-                            Locked while check numbers are typed. Save them, or press x to remove them.
+                            Locked while check numbers or dates are typed. Save them, or remove them.
                         </small>
                     </div>
 
@@ -617,13 +691,14 @@ defineExpose({ open, isOpen });
                                         <th class="c-dv">DV No.</th>
                                         <th class="c-part">Particulars</th>
                                         <th class="c-check">Check No.</th>
+                                        <th class="c-date">Check Date</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <tr
                                         v-for="r in view"
                                         :key="r.id"
-                                        :class="{ focus: isMatch(r), bad: form.errors['checks.' + r.id] }"
+                                        :class="{ focus: isMatch(r), bad: isBad(r.id) }"
                                     >
                                         <td class="c-dv">{{ r.dv_number }}</td>
                                         <td class="c-part">{{ r.particulars }}</td>
@@ -635,13 +710,29 @@ defineExpose({ open, isOpen });
                                                 placeholder="ex. 7569"
                                                 :value="form.checks[r.id] ?? ''"
                                                 :aria-label="`Check number for ${r.dv_number}`"
-                                                :aria-invalid="form.errors['checks.' + r.id] ? 'true' : undefined"
+                                                :aria-invalid="errorFor(r.id, 'checks') ? 'true' : undefined"
                                                 @input="onCheckInput(r.id, $event)"
                                                 @blur="onMainBlur(r.id, $event)"
                                                 @keydown.enter.prevent="onEnterMain"
                                             />
-                                            <small v-if="form.errors['checks.' + r.id]" class="row-error">
-                                                {{ form.errors['checks.' + r.id] }}
+                                            <small v-if="errorFor(r.id, 'checks')" class="row-error">
+                                                {{ errorFor(r.id, 'checks') }}
+                                            </small>
+                                        </td>
+                                        <td class="c-date">
+                                            <input
+                                                type="date"
+                                                min="2000-01-01"
+                                                max="2037-12-31"
+                                                :value="form.dates[r.id] ?? ''"
+                                                :aria-label="`Check date for ${r.dv_number}`"
+                                                :aria-invalid="errorFor(r.id, 'dates') ? 'true' : undefined"
+                                                @input="onDateInput(r.id, $event)"
+                                                @blur="onMainBlur(r.id, $event)"
+                                                @keydown.enter.prevent="onEnterMain"
+                                            />
+                                            <small v-if="errorFor(r.id, 'dates')" class="row-error">
+                                                {{ errorFor(r.id, 'dates') }}
                                             </small>
                                         </td>
                                     </tr>
@@ -651,7 +742,9 @@ defineExpose({ open, isOpen });
                     </div>
 
                     <div class="popup-actions">
-                        <span class="count">{{ typedCount }} to save</span>
+                        <span class="count">
+                            {{ completeCount }} to save<template v-if="halfCount">, {{ halfCount }} incomplete</template>
+                        </span>
                         <v-btn
                             class="btn-cancel text-none"
                             type="button"
@@ -687,12 +780,12 @@ defineExpose({ open, isOpen });
                     <h3 id="entered-title">Entered values</h3>
                     <span class="pill">{{ enteredRows.length }}</span>
                 </div>
-                <p class="side-note">Check numbers you typed. Edit them here, or press x to remove one.</p>
+                <p class="side-note">Check numbers and dates you typed. Edit them here, or press x to remove one.</p>
 
                 <div ref="cardScroller" class="entries">
                     <div class="entries-head">
                         <span>DV No.</span>
-                        <span>Check No.</span>
+                        <span>Check No. and Date</span>
                         <span aria-hidden="true"></span>
                     </div>
 
@@ -705,23 +798,36 @@ defineExpose({ open, isOpen });
                             v-for="r in enteredRows"
                             :key="r.id"
                             class="entry"
-                            :class="{ flash: flashId === r.id, bad: form.errors['checks.' + r.id] }"
+                            :class="{ flash: flashId === r.id, bad: isBad(r.id) }"
                             :data-entry="r.id"
                         >
                             <span class="e-dv">{{ r.dv_number }}</span>
 
-                            <input
-                                type="text"
-                                inputmode="numeric"
-                                maxlength="20"
-                                placeholder="ex. 7569"
-                                :value="form.checks[r.id] ?? ''"
-                                :aria-label="`Check number for ${r.dv_number}`"
-                                :aria-invalid="form.errors['checks.' + r.id] ? 'true' : undefined"
-                                @input="onCheckInput(r.id, $event)"
-                                @blur="onCardBlur(r.id, $event)"
-                                @keydown.enter.prevent="onEnterCard"
-                            />
+                            <div class="e-fields">
+                                <input
+                                    type="text"
+                                    inputmode="numeric"
+                                    maxlength="20"
+                                    placeholder="ex. 7569"
+                                    :value="form.checks[r.id] ?? ''"
+                                    :aria-label="`Check number for ${r.dv_number}`"
+                                    :aria-invalid="errorFor(r.id, 'checks') ? 'true' : undefined"
+                                    @input="onCheckInput(r.id, $event)"
+                                    @blur="onCardBlur(r.id, $event)"
+                                    @keydown.enter.prevent="onEnterCard"
+                                />
+                                <input
+                                    type="date"
+                                    min="2000-01-01"
+                                    max="2037-12-31"
+                                    :value="form.dates[r.id] ?? ''"
+                                    :aria-label="`Check date for ${r.dv_number}`"
+                                    :aria-invalid="errorFor(r.id, 'dates') ? 'true' : undefined"
+                                    @input="onDateInput(r.id, $event)"
+                                    @blur="onCardBlur(r.id, $event)"
+                                    @keydown.enter.prevent="onEnterCard"
+                                />
+                            </div>
 
                             <v-btn
                                 class="e-x"
@@ -730,12 +836,15 @@ defineExpose({ open, isOpen });
                                 variant="text"
                                 size="x-small"
                                 density="comfortable"
-                                :aria-label="`Remove the check number for ${r.dv_number}`"
+                                :aria-label="`Remove the check number and date for ${r.dv_number}`"
                                 @click="clearEntry(r.id)"
                             />
 
-                            <small v-if="form.errors['checks.' + r.id]" class="row-error">
-                                {{ form.errors['checks.' + r.id] }}
+                            <small v-if="errorFor(r.id, 'checks')" class="row-error">
+                                {{ errorFor(r.id, 'checks') }}
+                            </small>
+                            <small v-if="errorFor(r.id, 'dates')" class="row-error">
+                                {{ errorFor(r.id, 'dates') }}
                             </small>
                         </div>
                     </div>
@@ -790,7 +899,7 @@ defineExpose({ open, isOpen });
 }
 
 .side-card {
-    flex: 0 0 370px;
+    flex: 0 0 390px;
     padding: 26px 22px;
     display: flex;
     flex-direction: column;
@@ -968,7 +1077,7 @@ thead th {
 }
 
 .c-dv {
-    width: 190px;
+    width: 170px;
     white-space: nowrap;
     font-weight: 600;
     color: var(--navy);
@@ -979,7 +1088,11 @@ thead th {
 }
 
 .c-check {
-    width: 190px;
+    width: 140px;
+}
+
+.c-date {
+    width: 170px;
 }
 
 /* ----- Plain per-row and card inputs (kept native on purpose, styled to match the fields) ----- */
@@ -1025,7 +1138,6 @@ tr.bad td {
     background: var(--danger-soft);
 }
 
-tr.bad input,
 td input[aria-invalid='true'] {
     border-color: var(--danger);
 }
@@ -1126,7 +1238,7 @@ td input[aria-invalid='true'] {
 .entries-head,
 .entry {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 104px 26px;
+    grid-template-columns: minmax(0, 1fr) 148px 26px;
     align-items: center;
     column-gap: 8px;
 }
@@ -1190,6 +1302,14 @@ td input[aria-invalid='true'] {
     color: var(--navy);
 }
 
+/* check number above, check date below */
+.e-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
 /* the "x": a small icon v-btn, same 26px square as before */
 .entry .e-x.v-btn {
     width: 26px;
@@ -1230,7 +1350,7 @@ td input[aria-invalid='true'] {
 }
 
 /* ----- Narrow screens: Entered values goes below the popup ----- */
-@media (max-width: 1050px) {
+@media (max-width: 1150px) {
     .dialog-wrap {
         flex-direction: column;
         max-height: calc(100vh - 48px);
@@ -1256,9 +1376,16 @@ td input[aria-invalid='true'] {
         padding: 18px;
     }
 
-    .c-dv,
+    .c-dv {
+        width: 130px;
+    }
+
     .c-check {
-        width: 140px;
+        width: 110px;
+    }
+
+    .c-date {
+        width: 150px;
     }
 }
 
