@@ -3,6 +3,7 @@
 use App\Http\Controllers\PageController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\VoucherController;
+use App\Http\Controllers\VoucherEditController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
@@ -27,6 +28,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/vouchers/amounts',           'saveNewAmounts')->name('vouchers.amounts');
         Route::post('/vouchers/{voucher}/cancel',  'cancel')        ->name('vouchers.cancel');
     });
+
+    // ── Edit voucher dialog ──────────────────────────────────────────────────
+    Route::put('/vouchers/{voucher}', [VoucherEditController::class, 'update'])->name('vouchers.update');
 
     // ── Report of Checks Issued (Excel) ──────────────────────────────────────
     Route::controller(ReportController::class)->group(function () {

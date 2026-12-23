@@ -27,18 +27,24 @@ class PageController extends Controller
             'fund'     => Fund::orderBy('name')->pluck('name'),
 
             // Most recent name saved for each ID number, used to auto-fill the form
-            'submitters' => Vouchers::with('office:id,name')->whereIn(
-                'id',
-                Vouchers::selectRaw('MAX(id)')->groupBy('id_number')
-            )->orderBy('id_number')->get(['id', 'id_number', 'submitted_by', 'email', 'office_id'])
-                ->map(fn ($v) => [
-                    'id_number'    => $v->id_number,
-                    'submitted_by' => $v->submitted_by,
-                    'email'        => $v->email,
-                    'office'       => $v->office?->name,
-                ]),
+            'submitters' => $this->submitters(),
         ]);
 
+    }
+
+    /** Most recent details saved for each ID number (voucher login form and Edit voucher dialog). */
+    private function submitters()
+    {
+        return Vouchers::with('office:id,name')->whereIn(
+            'id',
+            Vouchers::selectRaw('MAX(id)')->groupBy('id_number')
+        )->orderBy('id_number')->get(['id', 'id_number', 'submitted_by', 'email', 'office_id'])
+            ->map(fn ($v) => [
+                'id_number'    => $v->id_number,
+                'submitted_by' => $v->submitted_by,
+                'email'        => $v->email,
+                'office'       => $v->office?->name,
+            ]);
     }
 
 
@@ -80,6 +86,9 @@ class PageController extends Controller
 
         // A page past the end (rows moved away, bookmarked link): go to the last page instead of showing nothing
         if ($paginator->isEmpty() && $paginator->currentPage() > 1) {
+            // keep the Edit dialog's answer for the next request
+            \Illuminate\Support\Facades\Session::reflash();
+
             return redirect()->route('display.employee_homepage', array_merge(
                 ['tab' => $tab, 'page' => $paginator->lastPage(), 'per_page' => $perPage],
                 $search !== '' ? ['search' => $search] : []
@@ -107,6 +116,8 @@ class PageController extends Controller
                 'payee_name'    => $v->payee_name,
                 'payee_email'   => $v->payee_email,
                 'date_check'    => $v->date_check ? Carbon::parse($v->date_check)->format('m/d/Y') : '',
+                // 'Y-m-d' for the date input of the Edit dialog
+                'date_voucher'  => $v->date_voucher ? Carbon::parse($v->date_voucher)->format('Y-m-d') : '',
                 'dv_number'     => $v->dv_number,
                 // the release dialog asks for a check number only when this is empty
                 'check_number'  => $v->check_number,
@@ -154,6 +165,16 @@ class PageController extends Controller
 
             // 'batchGroups' => added in Part 2
             'batchGroups' => Inertia::optional(fn () => $this->batchGroups($tab)),
+
+            // Dropdowns and auto-fill of the Edit voucher dialog (same lists as voucher login)
+            'editOptions' => Inertia::optional(fn () => [
+                'offices'    => Offices::orderBy('name')->pluck('name'),
+                'docTypes'   => Documents::orderBy('name')->pluck('name'),
+                'submitters' => $this->submitters(),
+            ]),
+
+            // 'saved' | 'unchanged' | null, set by VoucherEditController
+            'editResult' => fn () => $request->session()->get('edit_result'),
         ]);
     }
 

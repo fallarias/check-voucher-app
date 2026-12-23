@@ -8,6 +8,7 @@ import ReleaseDialog from '@/Components/ReleaseDialog.vue';
 import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 import BatchStatusDialog from '@/Components/BatchStatusDialog.vue';
+import EditVoucherDialog from '@/Components/EditVoucherDialog.vue';
 
 // Props from PageController@employee_homepage_display (paged and searched on the server):
 //   groups: {
@@ -20,6 +21,8 @@ import BatchStatusDialog from '@/Components/BatchStatusDialog.vue';
 //   batchGroups: lazy prop for the batch dialog, only present after the dialog asked for it
 //   checkables: lazy prop, only present after the "Add Check Number" dialog asks for it
 //   amountables: lazy prop, only present after the "Amount" dialog asks for it
+//   editOptions: lazy prop, only present after the "Edit voucher" dialog asks for it
+//   editResult: 'saved' | 'unchanged' | null, the answer of the last edit
 //   docTypes: document types for the Excel export dialog (Released tab)
 const props = defineProps({
     groups: { type: Object, required: true },
@@ -27,6 +30,8 @@ const props = defineProps({
     today: { type: String, default: '' },
     checkables: { type: Array, default: () => [] },
     amountables: { type: Array, default: () => [] },
+    editOptions: { type: Object, default: () => ({}) },
+    editResult: { type: String, default: null },
     docTypes: { type: Array, default: () => [] },
 });
 
@@ -236,6 +241,13 @@ function signOut() {
     router.post(route('logout'));
 }
 
+/* ----- Edit voucher dialog ("Edit" button of the Waiting, Processing and To Be Advise tabs) ----- */
+const editDialog = ref(null);
+
+function openEditDialog(row) {
+    editDialog.value?.open(row);
+}
+
 /* ----- Add Check Number dialog ----- */
 const checkDialog = ref(null);
 
@@ -313,6 +325,7 @@ function refresh() {
         refreshing ||
         busy.value ||
         processing.value !== null ||
+        editDialog.value?.isOpen ||
         checkDialog.value?.isOpen ||
         amountDialog.value?.isOpen ||
         releaseDialog.value?.isOpen ||
@@ -482,6 +495,7 @@ onBeforeUnmount(() => {
                 :busy-id="processing"
                 @update:page="onPage"
                 @act="act"
+                @edit="openEditDialog"
                 @release="openReleaseDialog"
                 @cancel="openCancelDialog"
                 @add-check="openCheckDialog"
@@ -489,6 +503,9 @@ onBeforeUnmount(() => {
                 @batch="openBatchDialog"
                 @export="openExportDialog"
             />
+
+            <!-- v-dialog; opened from the "Edit" button -->
+            <EditVoucherDialog ref="editDialog" :options="editOptions" />
 
             <!-- v-dialog; opened from the "Add Check Number" button -->
             <CheckNumberDialog ref="checkDialog" :rows="checkables" />

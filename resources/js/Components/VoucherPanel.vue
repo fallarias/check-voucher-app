@@ -19,7 +19,7 @@ const props = defineProps({
     busyId: { type: Number, default: null },
 });
 
-const emit = defineEmits(['update:page', 'act', 'release', 'cancel', 'add-check', 'add-amount', 'export', 'batch']);
+const emit = defineEmits(['update:page', 'act', 'edit', 'release', 'cancel', 'add-check', 'add-amount', 'export', 'batch']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -103,7 +103,8 @@ const headers = computed(() =>
         { title: 'Amount', key: 'amount' },
         { title: 'Payee name', key: 'payee_name' },
         { title: 'Payee email', key: 'payee_email' },
-        { title: props.tabKey === 'release' ? 'Status' : 'Action', key: 'actions', width: 180 },
+        // wider on the working tabs: "Edit" and "Cancel voucher" share a line
+        { title: props.tabKey === 'release' ? 'Status' : 'Action', key: 'actions', width: action.value ? 236 : 180 },
     ]
         .filter((h) => !OPTIONAL_COLUMNS.some((c) => c.key === h.key) || visible.value.includes(h.key))
         .map((h) => ({ sortable: false, align: 'center', ...h })),
@@ -318,6 +319,7 @@ const info = computed(() => {
                     </v-chip>
                 </div>
 
+                <!-- working tabs: the action button, then "Edit" (and "Cancel voucher") on one line -->
                 <div v-else-if="action" class="act">
                     <v-btn
                         class="text-none"
@@ -330,37 +332,50 @@ const info = computed(() => {
                         {{ busyId === item.id ? 'Saving…' : action.label }}
                     </v-btn>
 
-                    <!--
-                        A disabled button gets no mouse events, so the tooltip activator is the
-                        wrapper <span>. The tooltip is switched off when the row has a check number.
-                    -->
-                    <v-tooltip
-                        v-if="canCancel"
-                        location="top"
-                        :disabled="hasCheck(item)"
-                        :text="CANCEL_BLOCKED_TEXT"
-                        content-class="tooltip-cancel"
-                    >
-                        <template #activator="{ props: tip }">
-                            <span
-                                v-bind="tip"
-                                class="cancel-wrap"
-                                :class="{ blocked: !hasCheck(item) }"
-                            >
-                                <v-btn
-                                    class="text-none"
-                                    color="primary"
-                                    variant="outlined"
-                                    rounded="lg"
-                                    block
-                                    :disabled="busyId !== null || !hasCheck(item)"
-                                    @click="onCancel(item)"
+                    <div class="act-row">
+                        <v-btn
+                            class="edit-btn text-none"
+                            color="primary"
+                            variant="outlined"
+                            rounded="lg"
+                            :disabled="busyId !== null"
+                            @click="emit('edit', item)"
+                        >
+                            Edit
+                        </v-btn>
+
+                        <!--
+                            A disabled button gets no mouse events, so the tooltip activator is the
+                            wrapper <span>. The tooltip is switched off when the row has a check number.
+                        -->
+                        <v-tooltip
+                            v-if="canCancel"
+                            location="top"
+                            :disabled="hasCheck(item)"
+                            :text="CANCEL_BLOCKED_TEXT"
+                            content-class="tooltip-cancel"
+                        >
+                            <template #activator="{ props: tip }">
+                                <span
+                                    v-bind="tip"
+                                    class="cancel-wrap"
+                                    :class="{ blocked: !hasCheck(item) }"
                                 >
-                                    Cancel voucher
-                                </v-btn>
-                            </span>
-                        </template>
-                    </v-tooltip>
+                                    <v-btn
+                                        class="text-none"
+                                        color="primary"
+                                        variant="outlined"
+                                        rounded="lg"
+                                        block
+                                        :disabled="busyId !== null || !hasCheck(item)"
+                                        @click="onCancel(item)"
+                                    >
+                                        Cancel voucher
+                                    </v-btn>
+                                </span>
+                            </template>
+                        </v-tooltip>
+                    </div>
                 </div>
 
                 <!--
@@ -392,6 +407,7 @@ const info = computed(() => {
                         v-if="canCancel"
                         location="top"
                         :text="hasCheck(item) ? 'Cancel voucher' : CANCEL_BLOCKED_TEXT"
+                        content-class="tooltip-cancel-enable"
                     >
                         <template #activator="{ props: tip }">
                             <span
@@ -643,19 +659,39 @@ const info = computed(() => {
     color: #b4bdd2;
 }
 
-/* ----- Action column of the other tabs: the action button with "Cancel voucher" under it ----- */
+/* ----- Action column of the working tabs ----- */
 .act {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
-    min-width: 140px;
+    min-width: 210px;
+}
+
+.act-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.act-row .edit-btn {
+    flex: none;
+}
+
+/* Waiting tab: "Edit" is alone, so it is as wide as the button above it */
+.act-row .edit-btn:only-child {
+    flex: 1;
 }
 
 /* wrapper that carries the tooltip (a disabled button gets no mouse events itself) */
 .cancel-wrap {
     display: block;
     width: 100%;
+}
+
+.act-row .cancel-wrap {
+    flex: 1;
+    width: auto;
 }
 
 .cancel-wrap.blocked {
@@ -807,6 +843,30 @@ const info = computed(() => {
     border-top-color: #198c41;
 }
 
+/* Cancel Enabled Tooltip*/
+.v-tooltip > .v-overlay__content.tooltip-cancel-enable {
+    background: linear-gradient(135deg, #f04437, #de1e1e);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    padding: 8px 18px;
+    border-radius: 999px; /* pill shape; use 12px for softer corners */
+    box-shadow: 0 6px 16px rgba(21, 128, 61, 0.35);
+    overflow: visible;
+}
+
+/* arrow pointing down at the icon */
+.v-tooltip > .v-overlay__content.tooltip-cancel-enable::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: #ff5222;
+}
+
 /* Cancel Disabled Tooltip*/
 .v-tooltip > .v-overlay__content.tooltip-cancel {
     background: linear-gradient(135deg, #c03333, #c72014);
@@ -825,7 +885,7 @@ const info = computed(() => {
     content: "";
     position: absolute;
     top: 100%;
-    left: 50%;
+    left: 60%;
     transform: translateX(-50%);
     border: 6px solid transparent;
     border-top-color: #d8572c;

@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::create('audit_logs', function (Blueprint $table) {
             $table->id();
-            $table->string('message');
+            $table->text('message');
             $table->string('type');
             $table->unsignedBigInteger('voucher_id');
             $table->unsignedBigInteger('user_id')->nullable();

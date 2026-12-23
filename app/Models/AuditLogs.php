@@ -61,6 +61,12 @@ class AuditLogs extends Model
         return self::add("Amount changed from {$fmt($from)} to {$fmt($to)}.", 'Amount', $voucherId, $userId);
     }
 
+    /** $message lists only the changed fields: "Field: old -> new; Field: old -> new". */
+    public static function edited(int $voucherId, int $userId, string $message): self
+    {
+        return self::add($message, 'Edit', $voucherId, $userId);
+    }
+
     /** $newCheckNumber is the check number of the replacement voucher, or null when none was created. */
     public static function cancelled(int $voucherId, int $userId, ?string $newCheckNumber = null): self
     {

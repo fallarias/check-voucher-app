@@ -142,6 +142,8 @@ function badgeClass(type) {
             return 'badge-released';
         case 'check number':
             return 'badge-released';
+        case 'edit':
+            return 'badge-edit';
         default:
             return 'badge-default';
     }
@@ -541,6 +543,11 @@ function exportExcel() {
 .badge-released {
     background: #e3f4ec;
     color: #23805a;
+}
+
+.badge-edit {
+    background: #ddf3f4;
+    color: #0e6b73;
 }
 
 .badge-default {
