@@ -235,6 +235,13 @@ defineExpose({ open, isOpen });
                             color: '#14274e',
                             hideDetails: 'auto',
                         },
+                        VSelect: {
+                            variant: 'outlined',
+                            density: 'compact',
+                            rounded: 'lg',
+                            color: '#14274e',
+                            hideDetails: 'auto',
+                        },
                         VCombobox: {
                             variant: 'outlined',
                             density: 'compact',
@@ -327,19 +334,14 @@ defineExpose({ open, isOpen });
 
                         <div class="fld">
                             <label for="edit-doc">Document Type</label>
-                            <v-combobox
+                            <!-- pick only: nothing can be typed here -->
+                            <v-select
                                 id="edit-doc"
-                                :model-value="form.document_name"
+                                v-model="form.document_name"
                                 :items="options.docTypes ?? []"
                                 :error-messages="form.errors.document_name"
-                                hide-no-data
-                                placeholder="Type or pick from the list"
-                                @update:model-value="
-                                    (v) => {
-                                        form.document_name = text(v);
-                                        form.clearErrors('document_name');
-                                    }
-                                "
+                                placeholder="Select a document type"
+                                @update:model-value="form.clearErrors('document_name')"
                             />
                         </div>
 

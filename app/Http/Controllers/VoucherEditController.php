@@ -9,6 +9,7 @@ use App\Models\Vouchers;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -41,7 +42,8 @@ class VoucherEditController extends Controller
             'email'         => ['nullable', 'email', 'max:255'],
             'date_voucher'  => ['required', 'date'],
             'dv_number'     => ['required', 'string', 'max:255'],
-            'document_name' => ['required', 'string', 'max:255'],
+            // pick only: it must be one of the saved document types
+            'document_name' => ['bail', 'required', 'string', 'max:255', Rule::exists('documents', 'name')],
             // decimal(14,2): up to 12 digits before the dot, up to 2 after
             'amount'        => ['bail', 'required', 'numeric', 'min:0', 'regex:/^\d{1,12}(\.\d{1,2})?$/'],
             'payee_name'    => ['required', 'string', 'max:255'],
@@ -52,7 +54,8 @@ class VoucherEditController extends Controller
             'id_number.required'     => 'Please input a valid ID number!',
             'submitted_by.required'  => 'Please input a valid name!',
             'office_name.required'   => 'Please input a valid office!',
-            'document_name.required' => 'Please input a valid document type!',
+            'document_name.required' => 'Please select a document type!',
+            'document_name.exists'   => 'Please select a valid document type!',
             'amount.required'        => 'Please input a valid amount!',
             'amount.numeric'         => 'Please input a valid amount!',
             'amount.min'             => 'Please input a valid amount!',
@@ -128,8 +131,8 @@ class VoucherEditController extends Controller
         $text('id_number', 'ID Number');
         $text('submitted_by', 'Submitted by');
 
-        // Office and document type are compared and shown by name. Like voucher login,
-        // a new name is saved in capitals and a change of letter case alone is not a change.
+        // Office and document type are compared and shown by name, and a change of letter case
+        // alone is not a change. Like voucher login, a new office name is saved in capitals.
         $office = (string) Offices::whereKey($old->office_id)->value('name');
         if (mb_strtolower(trim($office)) !== mb_strtolower(trim($data['office_name']))) {
             $new = Offices::firstOrCreate(['name' => strtoupper(trim($data['office_name']))]);
@@ -166,7 +169,8 @@ class VoucherEditController extends Controller
 
         $document = (string) Documents::whereKey($old->document_id)->value('name');
         if (mb_strtolower(trim($document)) !== mb_strtolower(trim($data['document_name']))) {
-            $new = Documents::firstOrCreate(['name' => strtoupper(trim($data['document_name']))]);
+            // validated above, so it exists; no new type is ever created here
+            $new = Documents::where('name', $data['document_name'])->firstOrFail();
             $changes['document_id'] = $new->id;
             $log('Document Type', $document, $new->name);
         }
