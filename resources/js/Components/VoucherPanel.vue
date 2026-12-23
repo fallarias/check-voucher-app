@@ -216,7 +216,7 @@ const info = computed(() => {
                 >
                     Export Excel
                 </v-btn>
-                <v-btn
+                <!-- <v-btn
                     v-if="canAddCheck"
                     class="text-none"
                     color="primary"
@@ -227,7 +227,7 @@ const info = computed(() => {
                     @click="emit('add-amount')"
                 >
                     Amount
-                </v-btn>
+                </v-btn> -->
                 <v-btn
                     v-if="canAddCheck"
                     class="text-none"
@@ -339,6 +339,7 @@ const info = computed(() => {
                         location="top"
                         :disabled="hasCheck(item)"
                         :text="CANCEL_BLOCKED_TEXT"
+                        content-class="tooltip-cancel"
                     >
                         <template #activator="{ props: tip }">
                             <span
@@ -367,15 +368,25 @@ const info = computed(() => {
                     badge); the quiet "cancel" icon button sits in the right column.
                 -->
                 <div v-else class="status-cell">
-                    <v-chip
-                        class="status-badge"
-                        color="success"
-                        variant="tonal"
-                        size="small"
-                        prepend-icon="mdi-check-circle"
+                    <v-tooltip
+                        location="top"
+                        text="Released"
+                        content-class="tooltip-released"
                     >
-                        Released
-                    </v-chip>
+                        <template #activator="{ props: tip }">
+                            <span
+                                v-bind="tip"
+                            >
+                                <v-btn
+                                    icon="mdi-check-circle"
+                                    color="success"
+                                    variant="text"
+                                    size="small"
+                                    density="comfortable"
+                                />
+                            </span>
+                        </template>
+                    </v-tooltip>
 
                     <v-tooltip
                         v-if="canCancel"
@@ -768,5 +779,55 @@ const info = computed(() => {
     .status-cell .cancel-wrap :deep(.v-btn.cancel-icon) {
         transition: none;
     }
+}
+</style>
+
+<style>
+/* Released Tooltip*/
+.v-tooltip > .v-overlay__content.tooltip-released {
+    background: linear-gradient(135deg, #22c55e, #15803d);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    padding: 8px 18px;
+    border-radius: 999px; /* pill shape; use 12px for softer corners */
+    box-shadow: 0 6px 16px rgba(21, 128, 61, 0.35);
+    overflow: visible;
+}
+
+/* arrow pointing down at the icon */
+.v-tooltip > .v-overlay__content.tooltip-released::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: #198c41;
+}
+
+/* Cancel Disabled Tooltip*/
+.v-tooltip > .v-overlay__content.tooltip-cancel {
+    background: linear-gradient(135deg, #c03333, #c72014);
+    color: #fff;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    padding: 8px 18px;
+    border-radius: 999px; /* pill shape; use 12px for softer corners */
+    box-shadow: 0 6px 16px rgba(241, 72, 42, 0.35);
+    overflow: visible;
+}
+
+/* arrow pointing down at the icon */
+.v-tooltip > .v-overlay__content.tooltip-cancel::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: #d8572c;
 }
 </style>
