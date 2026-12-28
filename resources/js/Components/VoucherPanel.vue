@@ -49,8 +49,11 @@ function onAction(row) {
 // "Add Check Number" and "Amount" only on Processing and To Be Advise
 const canAddCheck = computed(() => props.tabKey === 'received');
 
-// "Cancel voucher" under the action button: Processing and To Be Advise only
-const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise' || props.tabKey === 'release');
+// "Edit" under the action button: Waiting and Processing only
+const canEdit = computed(() => props.tabKey === 'waiting' || props.tabKey === 'received');
+
+// "Cancel voucher" next to "Edit": Processing only
+const canCancel = computed(() => props.tabKey === 'received');
 
 // A row can only be cancelled when it has a check number (null, '' and only spaces count as empty)
 const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
@@ -103,7 +106,7 @@ const headers = computed(() =>
         { title: 'Amount', key: 'amount' },
         { title: 'Payee name', key: 'payee_name' },
         { title: 'Payee email', key: 'payee_email' },
-        // wider on the working tabs: "Edit" and "Cancel voucher" share a line
+        // wider on the working tabs, which have buttons
         { title: props.tabKey === 'release' ? 'Status' : 'Action', key: 'actions', width: action.value ? 236 : 180 },
     ]
         .filter((h) => !OPTIONAL_COLUMNS.some((c) => c.key === h.key) || visible.value.includes(h.key))
@@ -319,7 +322,10 @@ const info = computed(() => {
                     </v-chip>
                 </div>
 
-                <!-- working tabs: the action button, then "Edit" (and "Cancel voucher") on one line -->
+                <!--
+                    working tabs: the action button; Waiting and Processing also get "Edit"
+                    (and Processing "Cancel voucher") on one line under it
+                -->
                 <div v-else-if="action" class="act">
                     <v-btn
                         class="text-none"
@@ -332,7 +338,7 @@ const info = computed(() => {
                         {{ busyId === item.id ? 'Saving…' : action.label }}
                     </v-btn>
 
-                    <div class="act-row">
+                    <div v-if="canEdit" class="act-row">
                         <v-btn
                             class="edit-btn text-none"
                             color="primary"
@@ -378,10 +384,7 @@ const info = computed(() => {
                     </div>
                 </div>
 
-                <!--
-                    released row: the badge stays in the middle column (same place as the Cancelled
-                    badge); the quiet "cancel" icon button sits in the right column.
-                -->
+                <!-- released row: the green check, centered (same place as the Cancelled badge) -->
                 <div v-else class="status-cell">
                     <v-tooltip
                         location="top"
@@ -398,33 +401,6 @@ const info = computed(() => {
                                     variant="text"
                                     size="small"
                                     density="comfortable"
-                                />
-                            </span>
-                        </template>
-                    </v-tooltip>
-
-                    <v-tooltip
-                        v-if="canCancel"
-                        location="top"
-                        :text="hasCheck(item) ? 'Cancel voucher' : CANCEL_BLOCKED_TEXT"
-                        content-class="tooltip-cancel-enable"
-                    >
-                        <template #activator="{ props: tip }">
-                            <span
-                                v-bind="tip"
-                                class="cancel-wrap"
-                                :class="{ blocked: !hasCheck(item) }"
-                            >
-                                <v-btn
-                                    class="cancel-icon"
-                                    icon="mdi-cancel"
-                                    color="error"
-                                    variant="text"
-                                    size="small"
-                                    density="comfortable"
-                                    aria-label="Cancel voucher"
-                                    :disabled="busyId !== null || !hasCheck(item)"
-                                    @click="onCancel(item)"
                                 />
                             </span>
                         </template>
@@ -704,48 +680,18 @@ const info = computed(() => {
 }
 
 /* ----- Status column of the Released and Cancelled tab -----
-   Three columns: [ space | badge | icon button ]. The badge is always in the middle column,
-   so "Released" and "Cancelled" line up and stay centered; only Released rows have the icon. */
+   One item per row (the green check or the "Cancelled" badge), centered. */
 .status-cell {
-    display: grid;
-    grid-template-columns: 32px auto 32px;
+    display: flex;
     align-items: center;
     justify-content: center;
-    column-gap: 8px;
     min-height: 34px; /* Released and Cancelled rows get the same height */
 }
 
 .status-cell .status-badge {
-    grid-column: 2;
     min-width: 104px;
     justify-content: center;
     font-weight: 600;
-}
-
-.status-cell .cancel-wrap {
-    grid-column: 3;
-    justify-self: end;
-    width: auto;
-}
-
-/* quiet icon button: only the icon, a light red hover */
-.status-cell .cancel-wrap :deep(.v-btn.cancel-icon) {
-    width: 32px;
-    min-width: 32px;
-    height: 32px;
-    padding: 0;
-    border-radius: 8px;
-    opacity: 0.7;
-    transition: opacity 0.15s ease, background 0.15s ease;
-}
-
-.status-cell .cancel-wrap :deep(.v-btn.cancel-icon:hover:not(.v-btn--disabled)) {
-    opacity: 1;
-    background: #fdeceb;
-}
-
-.status-cell .cancel-wrap :deep(.v-btn.cancel-icon.v-btn--disabled) {
-    opacity: 0.35;
 }
 
 /* ----- Empty states ----- */
@@ -811,10 +757,6 @@ const info = computed(() => {
     .panel {
         animation: none;
     }
-
-    .status-cell .cancel-wrap :deep(.v-btn.cancel-icon) {
-        transition: none;
-    }
 }
 </style>
 
@@ -841,30 +783,6 @@ const info = computed(() => {
     transform: translateX(-50%);
     border: 6px solid transparent;
     border-top-color: #198c41;
-}
-
-/* Cancel Enabled Tooltip*/
-.v-tooltip > .v-overlay__content.tooltip-cancel-enable {
-    background: linear-gradient(135deg, #f04437, #de1e1e);
-    color: #fff;
-    font-size: 0.875rem;
-    font-weight: 600;
-    letter-spacing: 0.3px;
-    padding: 8px 18px;
-    border-radius: 999px; /* pill shape; use 12px for softer corners */
-    box-shadow: 0 6px 16px rgba(21, 128, 61, 0.35);
-    overflow: visible;
-}
-
-/* arrow pointing down at the icon */
-.v-tooltip > .v-overlay__content.tooltip-cancel-enable::after {
-    content: "";
-    position: absolute;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 6px solid transparent;
-    border-top-color: #ff5222;
 }
 
 /* Cancel Disabled Tooltip*/
