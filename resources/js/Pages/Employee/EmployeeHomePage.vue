@@ -37,10 +37,10 @@ const props = defineProps({
 
 // `key` is the status saved in the database; `slug` is used for element ids (no spaces)
 const tabs = [
-    { key: 'waiting', slug: 'waiting', label: 'Waiting', hint: 'Submitted, not yet received', tone: 'var(--waiting)', empty: 'New submissions from the voucher form will show up here.' },
-    { key: 'received', slug: 'received', label: 'Processing', hint: 'Received, being processed', tone: 'var(--received)', empty: 'Vouchers you receive will move here until they are completed.' },
-    { key: 'to be advise', slug: 'advise', label: 'To Be Advise', hint: 'Being Advise', tone: 'var(--advise)', empty: 'Vouchers will move here until they are up for released.' },
-    { key: 'release', slug: 'release', label: 'Released and Cancelled', hint: 'Released, notified or cancelled', tone: 'var(--release)', empty: 'Released and cancelled vouchers will be kept here as a record.' },
+    { key: 'waiting', slug: 'waiting', label: 'Waiting Vouchers', hint: 'Submitted, not yet received', tone: 'var(--waiting)', empty: 'New submissions from the voucher form will show up here.' },
+    { key: 'received', slug: 'received', label: 'Processing Vouchers', hint: 'Received, being processed', tone: 'var(--received)', empty: 'Vouchers you receive will move here until they are completed.' },
+    { key: 'to be advise', slug: 'advise', label: 'To Be Advise Vouchers', hint: 'Being Advise and notified payee', tone: 'var(--advise)', empty: 'Vouchers will move here until they are up for released.' },
+    { key: 'release', slug: 'release', label: 'Released and Paid Vouchers', hint: 'Released, paid, and notified payee', tone: 'var(--release)', empty: 'Released and paid vouchers will be kept here as a record.' },
 ];
 
 const PER_PAGE_OPTIONS = [10, 20, 50, 100, 200, 500];

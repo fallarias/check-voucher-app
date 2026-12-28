@@ -47,7 +47,7 @@ function onAction(row) {
 }
 
 // "Add Check Number" and "Amount" only on Processing and To Be Advise
-const canAddCheck = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise');
+const canAddCheck = computed(() => props.tabKey === 'received');
 
 // "Cancel voucher" under the action button: Processing and To Be Advise only
 const canCancel = computed(() => props.tabKey === 'received' || props.tabKey === 'to be advise' || props.tabKey === 'release');
@@ -55,7 +55,7 @@ const canCancel = computed(() => props.tabKey === 'received' || props.tabKey ===
 // A row can only be cancelled when it has a check number (null, '' and only spaces count as empty)
 const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
 
-const CANCEL_BLOCKED_TEXT = "You can't cancel this row because it does not have a check number.";
+const CANCEL_BLOCKED_TEXT = "You can't cancel this row because it does not have a check number and check date.";
 
 // The button is disabled for a row without a check number, but this also guards the click itself
 function onCancel(row) {
