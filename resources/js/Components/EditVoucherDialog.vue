@@ -11,6 +11,8 @@ import Swal from 'sweetalert2';
 //     submitters: { id_number, submitted_by, office, email }[]
 // Saves with VoucherEditController@update. The server compares old and new values,
 // writes the log and answers with `editResult` ('saved' | 'unchanged').
+// Check number / check date can be typed only while they are not saved yet.
+// `row.date_check` arrives as "m/d/Y" (the table format).
 const props = defineProps({
     options: { type: Object, default: () => ({}) },
 });
@@ -33,6 +35,8 @@ const form = useForm({
     payee_name: '',
     payee_email: '',
     particulars: '',
+    check_number: '',
+    check_date: '',
 });
 
 // A refused save (released or cancelled meanwhile) is shown on top of the dialog
@@ -40,6 +44,30 @@ const banner = computed(() => form.errors.voucher || '');
 
 // A combobox sends null when it is emptied; the form keeps ''
 const text = (v) => v ?? '';
+
+/* ----- Check number and check date -----
+   Locked from the SAVED values of the row (not from what is typed), each one on its own. */
+const hasSavedCheck = computed(() => String(row.value?.check_number ?? '').trim() !== '');
+const hasSavedDate = computed(() => String(row.value?.date_check ?? '') !== '');
+
+const NEED_BOTH = 'Check number and check date are both needed.';
+
+// "12/14/2026" -> "2026-12-14" (text only, so no timezone shift)
+function toInputDate(mdy) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(mdy ?? '');
+    return m ? `${m[3]}-${m[1]}-${m[2]}` : '';
+}
+
+// Digits only, up to 20. It stays text, so leading zeros are kept.
+function onCheckInput(e) {
+    if (hasSavedCheck.value) return;
+
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 20);
+    if (e.target.value !== digits) e.target.value = digits;
+
+    form.check_number = digits;
+    form.clearErrors('check_number', 'check_date');
+}
 
 /* ----- Auto-fill from earlier vouchers (same behavior as voucher login) -----
    It runs only when YOU change the ID number, never when the dialog opens,
@@ -110,6 +138,17 @@ async function submit() {
 
     form.clearErrors();
 
+    // Both are optional, but they go together (a saved value counts as filled)
+    const hasCheck = hasSavedCheck.value || String(form.check_number ?? '').trim() !== '';
+    const hasDate = hasSavedDate.value || String(form.check_date ?? '') !== '';
+    const typedSomething =
+        (!hasSavedCheck.value && hasCheck) || (!hasSavedDate.value && hasDate);
+
+    if (typedSomething && hasCheck !== hasDate) {
+        form.setError(hasCheck ? 'check_date' : 'check_number', NEED_BOTH);
+        return;
+    }
+
     alerting.value = true;
     const result = await Swal.fire({
         title: 'Save changes?',
@@ -131,26 +170,34 @@ async function submit() {
 
     const dv = form.dv_number.trim();
 
-    form.put(route('vouchers.update', row.value.id), {
-        preserveScroll: true,
-        preserveState: true,
-        only: ['groups', 'editResult'],
-        onSuccess: (page) => {
-            const unchanged = page.props.editResult === 'unchanged';
-            close();
-            Swal.fire({
-                title: unchanged ? 'No changes' : 'Voucher updated',
-                text: unchanged ? 'Nothing was changed, so no log was added.' : `${dv} was updated.`,
-                icon: unchanged ? 'info' : 'success',
-                iconColor: unchanged ? '#d4a53a' : '#23805a',
-                backdrop: 'rgba(13, 27, 56, 0.3)',
-                timer: 2500,
-                timerProgressBar: true,
-                showConfirmButton: false,
-                customClass: { popup: 'swal-rounded' },
-            });
-        },
-    });
+    form
+        // saved check values are never sent back
+        .transform((data) => {
+            const payload = { ...data };
+            if (hasSavedCheck.value) delete payload.check_number;
+            if (hasSavedDate.value) delete payload.check_date;
+            return payload;
+        })
+        .put(route('vouchers.update', row.value.id), {
+            preserveScroll: true,
+            preserveState: true,
+            only: ['groups', 'editResult'],
+            onSuccess: (page) => {
+                const unchanged = page.props.editResult === 'unchanged';
+                close();
+                Swal.fire({
+                    title: unchanged ? 'No changes' : 'Voucher updated',
+                    text: unchanged ? 'Nothing was changed, so no log was added.' : `${dv} was updated.`,
+                    icon: unchanged ? 'info' : 'success',
+                    iconColor: unchanged ? '#d4a53a' : '#23805a',
+                    backdrop: 'rgba(13, 27, 56, 0.3)',
+                    timer: 2500,
+                    timerProgressBar: true,
+                    showConfirmButton: false,
+                    customClass: { popup: 'swal-rounded' },
+                });
+            },
+        });
 }
 
 /* ----- Open / close the <v-dialog> (v-model="show") ----- */
@@ -169,6 +216,8 @@ function open(voucherRow) {
     form.payee_name = voucherRow.payee_name ?? '';
     form.payee_email = voucherRow.payee_email ?? '';
     form.particulars = voucherRow.particulars ?? '';
+    form.check_number = String(voucherRow.check_number ?? '').trim();
+    form.check_date = toInputDate(voucherRow.date_check);
 
     isOpen.value = true;
     show.value = true;
@@ -214,7 +263,7 @@ defineExpose({ open, isOpen });
                 <div class="popup-head">
                     <h3 id="edit-title">Edit voucher</h3>
                     <p class="dv">{{ row.dv_number }}</p>
-                    <p>The status, check number and check date stay as they are.</p>
+                    <p>The status stays as it is. A saved check number or check date cannot be changed.</p>
                 </div>
 
                 <div v-if="banner" class="banner" role="alert">{{ banner }}</div>
@@ -383,6 +432,36 @@ defineExpose({ open, isOpen });
                             />
                         </div>
 
+                        <div class="fld" :class="{ saved: hasSavedCheck }">
+                            <label for="edit-check">Check Number</label>
+                            <v-text-field
+                                id="edit-check"
+                                :model-value="form.check_number"
+                                :error-messages="form.errors.check_number"
+                                :readonly="hasSavedCheck"
+                                inputmode="numeric"
+                                maxlength="20"
+                                :placeholder="hasSavedCheck ? '' : 'ex. 0012345'"
+                                @input="onCheckInput"
+                            />
+                            <small v-if="hasSavedCheck" class="hint">Already saved.</small>
+                        </div>
+
+                        <div class="fld" :class="{ saved: hasSavedDate }">
+                            <label for="edit-check-date">Check Date</label>
+                            <v-text-field
+                                id="edit-check-date"
+                                v-model="form.check_date"
+                                type="date"
+                                min="2000-01-01"
+                                max="2037-12-31"
+                                :error-messages="form.errors.check_date"
+                                :readonly="hasSavedDate"
+                                @update:model-value="form.clearErrors('check_number', 'check_date')"
+                            />
+                            <small v-if="hasSavedDate" class="hint">Already saved.</small>
+                        </div>
+
                         <div class="fld full">
                             <label for="edit-particulars">Particulars</label>
                             <v-textarea
@@ -542,6 +621,19 @@ defineExpose({ open, isOpen });
 .peso {
     color: var(--muted);
     font-weight: 600;
+}
+
+/* saved check number / check date: gray, read-only */
+.fld.saved :deep(.v-field) {
+    background: #f3f5fa;
+    color: var(--muted);
+}
+
+.hint {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 /* ----- Footer ----- */

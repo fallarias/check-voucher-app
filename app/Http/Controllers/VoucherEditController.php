@@ -15,8 +15,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * Saves the "Edit voucher" dialog (Waiting, Processing and To Be Advise tabs).
  *
- * Only the fields typed on voucher login can change. status, check_number, date_check
- * and is_cancelled are never written here. Old and new values are compared on the server;
+ * Only the fields typed on voucher login can change, plus check_number and date_check while
+ * they are still empty. A saved check number or check date is never changed or cleared here.
+ * status and is_cancelled are never written here. Old and new values are compared on the server;
  * the "Edit" log lists only what changed, and nothing is written when nothing changed.
  */
 class VoucherEditController extends Controller
@@ -50,6 +51,10 @@ class VoucherEditController extends Controller
             'payee_email'   => ['required', 'email', 'max:255'],
             // the particulars column holds 255 characters
             'particulars'   => ['required', 'string', 'max:255'],
+            // optional; the page sends them only while they are not saved yet (kept as text: leading zeros stay)
+            'check_number'  => ['nullable', 'string', 'regex:/^[0-9]{1,20}$/'],
+            // date_check is a TIMESTAMP column, so the year has to stay inside what MySQL accepts
+            'check_date'    => ['bail', 'nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2037-12-31'],
         ], [
             'id_number.required'     => 'Please input a valid ID number!',
             'submitted_by.required'  => 'Please input a valid name!',
@@ -65,6 +70,10 @@ class VoucherEditController extends Controller
             'payee_name.required'    => 'Please input a valid payee name!',
             'date_voucher.required'  => 'Please input a valid date!',
             'dv_number.required'     => 'Please input a valid DV Number!',
+            'check_number.regex'         => 'Digits only, up to 20 characters.',
+            'check_date.date_format'     => 'Please input a valid check date!',
+            'check_date.after_or_equal'  => 'Please input a valid check date!',
+            'check_date.before_or_equal' => 'Please input a valid check date!',
         ]);
 
         $userId = $request->user()->id;
@@ -187,8 +196,73 @@ class VoucherEditController extends Controller
 
         $text('payee_name', 'Payee Name');
         $text('payee_email', 'Payee Email');
+
+        foreach ($this->newCheckValues($old, $data) as $column => $value) {
+            $changes[$column] = $value;
+
+            if ($column === 'check_number') {
+                $log('Check Number', '', $value);
+            } else {
+                $log('Check Date', '', Carbon::createFromFormat('Y-m-d', $value)->format('M d, Y'));
+            }
+        }
+
         $text('particulars', 'Particulars');
 
         return [$changes, $parts];
+    }
+
+    /**
+     * The check number / check date that may be written now: only the ones that are still empty
+     * on the voucher. A saved value is never changed or cleared, whatever the request says.
+     * The two go together: typing one while the other is neither saved nor typed is refused.
+     *
+     * @return array<string, string>  column => new value (empty when there is nothing to add)
+     */
+    private function newCheckValues(Vouchers $old, array $data): array
+    {
+        $savedCheck = trim((string) $old->check_number);
+        $savedDate  = blank($old->date_check) ? '' : Carbon::parse($old->date_check)->format('Y-m-d');
+        $check      = trim((string) ($data['check_number'] ?? ''));
+        $date       = (string) ($data['check_date'] ?? '');
+
+        $errors = [];
+
+        // A different value for a saved field means the dialog was opened before someone else saved it
+        if ($savedCheck !== '' && $check !== '' && $check !== $savedCheck) {
+            $errors['check_number'] = 'A check number is already saved. Close and reopen this dialog.';
+        }
+        if ($savedDate !== '' && $date !== '' && $date !== $savedDate) {
+            $errors['check_date'] = 'A check date is already saved. Close and reopen this dialog.';
+        }
+
+        $addCheck = $savedCheck === '' && $check !== '';
+        $addDate  = $savedDate === '' && $date !== '';
+
+        if ($addCheck && $savedDate === '' && $date === '') {
+            $errors['check_date'] = 'Check number and check date are both needed.';
+        }
+        if ($addDate && $savedCheck === '' && $check === '') {
+            $errors['check_number'] = 'Check number and check date are both needed.';
+        }
+
+        // Same rule as everywhere else: a check number can only be used once (any voucher, any status)
+        if ($addCheck && Vouchers::where('check_number', $check)->where('id', '!=', $old->id)->exists()) {
+            $errors['check_number'] = "Check number {$check} is already used.";
+        }
+
+        if ($errors) {
+            throw ValidationException::withMessages($errors); // the transaction rolls everything back
+        }
+
+        $new = [];
+        if ($addCheck) {
+            $new['check_number'] = $check;
+        }
+        if ($addDate) {
+            $new['date_check'] = $date;
+        }
+
+        return $new;
     }
 }
