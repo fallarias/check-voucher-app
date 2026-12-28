@@ -13,10 +13,11 @@ import EditVoucherDialog from '@/Components/EditVoucherDialog.vue';
 
 // Props from PageController@employee_homepage_display (paged and searched on the server):
 //   groups: {
-//     rows:    the vouchers of the CURRENT page of the shown tab
-//     counts:  { [tab key]: { total, found } }   total = every voucher of the tab, found = with the search applied
-//     meta:    { total, current_page, per_page, last_page, from, to }   total = rows matching the search in this tab
-//     applied: { tab, search, per_page, page }   what the server used for this answer
+//     rows:    the vouchers of the CURRENT page of the shown view
+//     counts:  { [tab key]: { total, found }, cancelled: { total, found } }
+//              total = every voucher of the view, found = with the search applied
+//     meta:    { total, current_page, per_page, last_page, from, to }   total = rows matching the search in this view
+//     applied: { tab, cancelled, search, per_page, page }   what the server used for this answer
 //   }
 //   today:  string  (already formatted, Asia/Manila)
 //   batchGroups: lazy prop for the batch dialog, only present after the dialog asked for it
@@ -57,6 +58,12 @@ const counts = computed(() => props.groups.counts ?? {});
 const shownTab = computed(() => tabs.find((t) => t.key === applied.value.tab) ?? tabs[0]);
 const hasSearch = computed(() => applied.value.search !== '');
 
+// Total of the view on screen (the cancelled view has its own total, the tab card does not change)
+const panelTotal = computed(() => {
+    const key = applied.value.cancelled ? 'cancelled' : shownTab.value.key;
+    return counts.value[key]?.total ?? 0;
+});
+
 /* ----- Remembered only while this browser tab stays open ----- */
 const read = (k) => {
     try {
@@ -75,6 +82,7 @@ const write = (k, v) => {
 
 const savedTab = read('voucherTab');
 const active = ref(tabs.some((t) => t.key === savedTab) ? savedTab : applied.value.tab); // the highlighted card
+const cancelled = ref(applied.value.cancelled); // position of the Processing / Cancelled switch
 
 let saved = {};
 try {
@@ -95,9 +103,10 @@ const searchBox = ref(filters.query);
    replaces the history entry, so paging and typing do not fill the Back button. */
 const busy = ref(false); // a visit started by the user is running (the auto-refresh waits)
 
-function request({ tab, page, perPage, search }, extra = {}) {
+function request({ tab, page, perPage, search, cancelled: showCancelled = false }, extra = {}) {
     const params = { tab, page, per_page: perPage };
     if (search) params.search = search;
+    if (tab === 'received' && showCancelled) params.cancelled = 1;
 
     router.get(route('display.employee_homepage'), params, {
         preserveState: true,
@@ -110,9 +119,10 @@ function request({ tab, page, perPage, search }, extra = {}) {
     });
 }
 
-// What the screen shows now (used by every request that must not change tab, search or page)
+// What the screen shows now (used by every request that must not change view, search or page)
 const shown = () => ({
     tab: applied.value.tab,
+    cancelled: applied.value.cancelled,
     page: meta.value.current_page,
     perPage: applied.value.per_page,
     search: applied.value.search,
@@ -134,7 +144,7 @@ watch(
 
         if (filters.query === applied.value.search && filters.perPage === applied.value.per_page) return;
 
-        request({ tab: active.value, page: 1, perPage: filters.perPage, search: filters.query });
+        request({ tab: active.value, cancelled: cancelled.value, page: 1, perPage: filters.perPage, search: filters.query });
     },
 );
 
@@ -147,12 +157,19 @@ function clearSearch() {
     filters.query = '';
 }
 
-/* ----- Tabs: another tab always starts on page 1 ----- */
+/* ----- Tabs: another tab always starts on page 1, and Processing starts on processing vouchers ----- */
 function selectTab(key) {
     if (key === active.value) return;
 
     active.value = key;
+    cancelled.value = false;
     request({ tab: key, page: 1, perPage: filters.perPage, search: filters.query });
+}
+
+/* ----- Processing / Cancelled switch: the search text stays, the page goes back to 1 ----- */
+function toggleCancelled() {
+    cancelled.value = !cancelled.value;
+    request({ tab: 'received', cancelled: cancelled.value, page: 1, perPage: filters.perPage, search: filters.query });
 }
 
 watch(active, (v) => {
@@ -165,6 +182,11 @@ watch(
     (v) => {
         if (v !== active.value) active.value = v;
     },
+);
+
+watch(
+    () => applied.value.cancelled,
+    (v) => (cancelled.value = v),
 );
 
 /* ----- Paging (the pager of the panel) ----- */
@@ -294,10 +316,9 @@ async function confirmRelease(row) {
     });
 }
 
-/* ----- Page 1 of "Released and Cancelled" after a release or cancel -----
-   The voucher that was released or cancelled is remembered. If it is no longer in the rows on
-   screen, it was moved, so the page goes to page 1 of that tab, where the newest voucher is at
-   the top. Closing the Cancel dialog or a refused save leaves the voucher where it was. */
+/* ----- Page 1 of "Released and Paid" after a release -----
+   The released voucher is remembered. If it is no longer in the rows on screen, it was moved,
+   so the page goes to page 1 of that tab, where the newest voucher is at the top. */
 let pendingMove = null;
 
 function trackMove(row) {
@@ -312,6 +333,7 @@ function settleMove() {
     if (props.groups.rows.some((r) => r.id === move.id)) return;
 
     active.value = 'release';
+    cancelled.value = false;
     request({ tab: 'release', page: 1, perPage: filters.perPage, search: filters.query });
 }
 
@@ -320,7 +342,7 @@ function signOut() {
     router.post(route('logout'));
 }
 
-/* ----- Edit voucher dialog ("Edit" button of the Waiting, Processing and To Be Advise tabs) ----- */
+/* ----- Edit voucher dialog ("Edit" button of the Waiting and Processing tabs) ----- */
 const editDialog = ref(null);
 
 function openEditDialog(row) {
@@ -341,21 +363,13 @@ function openAmountDialog() {
     amountDialog.value?.open();
 }
 
-/* ----- Cancel dialog ("Cancel voucher" button of the Processing and To Be Advise tabs) ----- */
+/* ----- Cancel dialog ("Cancel voucher" button of the Processing tab) -----
+   After cancelling, the page stays on the processing list. */
 const cancelDialog = ref(null);
 
 function openCancelDialog(row) {
-    trackMove(row);
     cancelDialog.value?.open(row);
 }
-
-// isOpen turns false after the dialog has finished closing, when `groups` is already updated
-watch(
-    () => cancelDialog.value?.isOpen,
-    (open, was) => {
-        if (was && !open) settleMove();
-    },
-);
 
 /* ----- Batch dialog ("Receive Batch" / "Advise Batch" / "Release Batch" buttons) -----
    batchGroups is a lazy prop: it is loaded every time the dialog opens (so it is fresh after a save),
@@ -375,7 +389,7 @@ function openExportDialog() {
     exportDialog.value?.open();
 }
 
-/* ----- Auto-refresh: reloads what is on screen (same tab, search and page; never page 1) ----- */
+/* ----- Auto-refresh: reloads what is on screen (same view, search and page; never page 1) ----- */
 const REFRESH_MS = 3000;
 let refreshing = false;
 let refreshTimer;
@@ -425,7 +439,8 @@ onMounted(() => {
     // search or rows per page, ask the server for those. With F5 both are equal, so the page you are on stays.
     const a = applied.value;
     if (active.value !== a.tab || filters.query !== a.search || filters.perPage !== a.per_page) {
-        request({ tab: active.value, page: 1, perPage: filters.perPage, search: filters.query });
+        if (active.value !== a.tab) cancelled.value = false;
+        request({ tab: active.value, cancelled: cancelled.value, page: 1, perPage: filters.perPage, search: filters.query });
     }
 });
 
@@ -550,15 +565,18 @@ onBeforeUnmount(() => {
                 :tab-key="shownTab.key"
                 :slug="shownTab.slug"
                 :label="shownTab.label"
-                :tone="shownTab.tone"
+                :tone="applied.cancelled ? 'var(--danger)' : shownTab.tone"
                 :rows="groups.rows"
-                :total="counts[shownTab.key]?.total ?? 0"
+                :total="panelTotal"
                 :count="meta.total"
-                :empty-text="shownTab.empty"
+                :empty-text="applied.cancelled ? 'Cancelled vouchers will be listed here.' : shownTab.empty"
                 :page="meta.current_page"
                 :per-page="meta.per_page"
                 :busy-id="processing"
+                :cancelled-view="applied.cancelled"
+                :switch-on="cancelled"
                 @update:page="onPage"
+                @toggle-cancelled="toggleCancelled"
                 @act="act"
                 @edit="openEditDialog"
                 @release="confirmRelease"

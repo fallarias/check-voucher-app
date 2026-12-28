@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue';
+import CancelledSwitch from '@/Components/CancelledSwitch.vue';
 
 // The table is paged on the server: `rows` is the CURRENT page only.
 //   count = rows that match the search, across all pages
-//   total = rows of this tab before searching
+//   total = rows of this view before searching
 //   page / perPage come from the server answer, so row numbers and "Showing x–y of z" always match the rows
 const props = defineProps({
     tabKey: { type: String, required: true },
@@ -12,14 +13,17 @@ const props = defineProps({
     tone: { type: String, default: 'var(--waiting)' },
     rows: { type: Array, default: () => [] }, // the rows of the current page
     count: { type: Number, default: 0 }, // matched total across all pages
-    total: { type: Number, default: 0 }, // rows in this tab before searching
+    total: { type: Number, default: 0 }, // rows in this view before searching
     emptyText: { type: String, default: '' },
     page: { type: Number, default: 1 },
     perPage: { type: Number, default: 10 },
     busyId: { type: Number, default: null },
+    // Processing tab only
+    cancelledView: { type: Boolean, default: false }, // the rows on screen are cancelled vouchers
+    switchOn: { type: Boolean, default: false }, // position of the switch (moves as soon as it is clicked)
 });
 
-const emit = defineEmits(['update:page', 'act', 'edit', 'release', 'cancel', 'add-check', 'add-amount', 'export', 'batch']);
+const emit = defineEmits(['update:page', 'act', 'edit', 'release', 'cancel', 'add-check', 'add-amount', 'export', 'batch', 'toggle-cancelled']);
 
 // Which button each tab shows, and which action it sends to the controller
 const ACTIONS = {
@@ -27,7 +31,8 @@ const ACTIONS = {
     received: { label: 'To be Advise', action: 'advise' },
     'to be advise': { label: 'Release Voucher', action: 'release' },
 };
-const action = computed(() => ACTIONS[props.tabKey] ?? null);
+// The cancelled view has no row buttons
+const action = computed(() => (props.cancelledView ? null : ACTIONS[props.tabKey] ?? null));
 
 // The batch button of the three working tabs (opens BatchStatusDialog.vue through the parent page)
 const BATCH_LABELS = {
@@ -35,7 +40,7 @@ const BATCH_LABELS = {
     received: 'Advise Batch',
     'to be advise': 'Release Batch',
 };
-const batchLabel = computed(() => BATCH_LABELS[props.tabKey] ?? null);
+const batchLabel = computed(() => (props.cancelledView ? null : BATCH_LABELS[props.tabKey] ?? null));
 
 // "Release Voucher" opens the release dialog; the other buttons post right away
 function onAction(row) {
@@ -46,8 +51,8 @@ function onAction(row) {
     }
 }
 
-// "Add Check Number" and "Amount" only on Processing and To Be Advise
-const canAddCheck = computed(() => props.tabKey === 'received');
+// "Add Check Number" and "Amount" only on Processing
+const canAddCheck = computed(() => props.tabKey === 'received' && !props.cancelledView);
 
 // "Edit" under the action button: Waiting and Processing only
 const canEdit = computed(() => props.tabKey === 'waiting' || props.tabKey === 'received');
@@ -94,6 +99,9 @@ const OPTIONAL_COLUMNS = [
 const visible = ref(OPTIONAL_COLUMNS.map((c) => c.key));
 const hiddenCount = computed(() => OPTIONAL_COLUMNS.length - visible.value.length);
 
+// Released tab and cancelled view show a status, the other views show buttons
+const isStatusColumn = computed(() => props.tabKey === 'release' || props.cancelledView);
+
 // Sorting is off on every column: the order is exactly what the controller sent
 const headers = computed(() =>
     [
@@ -107,7 +115,7 @@ const headers = computed(() =>
         { title: 'Payee name', key: 'payee_name' },
         { title: 'Payee email', key: 'payee_email' },
         // wider on the working tabs, which have buttons
-        { title: props.tabKey === 'release' ? 'Status' : 'Action', key: 'actions', width: action.value ? 236 : 180 },
+        { title: isStatusColumn.value ? 'Status' : 'Action', key: 'actions', width: action.value ? 236 : 180 },
     ]
         .filter((h) => !OPTIONAL_COLUMNS.some((c) => c.key === h.key) || visible.value.includes(h.key))
         .map((h) => ({ sortable: false, align: 'center', ...h })),
@@ -135,7 +143,7 @@ const info = computed(() => {
     >
         <div class="panel-head">
             <i class="dot"></i>
-            <h2>{{ label }} vouchers</h2>
+            <h2>{{ cancelledView ? 'Cancelled Vouchers' : `${label} vouchers` }}</h2>
             <div class="head-right">
                 <!-- Table view options: density and visible columns -->
                 <v-tooltip location="top" :text="compact ? 'Comfortable rows' : 'Compact rows'">
@@ -243,13 +251,18 @@ const info = computed(() => {
                 >
                     Add Check Number
                 </v-btn>
+                <CancelledSwitch
+                    v-if="tabKey === 'received'"
+                    :on="switchOn"
+                    @toggle="emit('toggle-cancelled')"
+                />
                 <span>{{ total }} total</span>
             </div>
         </div>
 
         <!--
-            A cancelled row (only in the "Released and Cancelled" tab) is shown muted with a light red
-            tint and ONE "Cancelled" badge in the Status column. DV No., Document type and Check Number
+            A cancelled row (only in the cancelled view of the Processing tab) is shown muted with a
+            light red tint and ONE "Cancelled" badge in the Status column. DV No. and Check Number
             keep their value (struck through); the other columns show a dash.
             Display only: the row data itself is not changed.
         -->
@@ -679,7 +692,7 @@ const info = computed(() => {
     min-width: 100%;
 }
 
-/* ----- Status column of the Released and Cancelled tab -----
+/* ----- Status column (Released tab and cancelled view) -----
    One item per row (the green check or the "Cancelled" badge), centered. */
 .status-cell {
     display: flex;

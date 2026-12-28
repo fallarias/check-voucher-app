@@ -56,8 +56,8 @@ class PageController extends Controller
             return redirect()->route('display.admin_voucher_logs');
         }
 
-        // tab / page / per_page / search come from the query string. A plain URL (for example the
-        // redirect after Receive, Release, Cancel or a dialog save) reuses the last view of this login.
+        // tab / cancelled / page / per_page / search come from the query string. A plain URL (for example
+        // the redirect after Receive, Release, Cancel or a dialog save) reuses the last view of this login.
         $saved = (array) $request->session()->get('employee_view', []);
         $src   = $request->query->has('tab') ? $request->query->all() : $saved;
         $get   = fn (string $k, string $d = '') => is_scalar($src[$k] ?? null) ? (string) $src[$k] : $d;
@@ -67,6 +67,10 @@ class PageController extends Controller
             $tab = 'waiting';
         }
 
+        // The Processing tab has a second view with the cancelled vouchers
+        $cancelled = $tab === 'received' && $get('cancelled') === '1';
+        $view      = $cancelled ? 'cancelled' : $tab;
+
         $perPage = (int) $get('per_page', (string) self::PER_PAGE_OPTIONS[0]);
         if (! in_array($perPage, self::PER_PAGE_OPTIONS, true)) {
             $perPage = self::PER_PAGE_OPTIONS[0];
@@ -75,12 +79,12 @@ class PageController extends Controller
         $search = mb_substr(trim($get('search')), 0, 255);
         $page   = max(1, (int) $get('page', '1'));
 
-        // One page of the current tab, newest first by the time the voucher entered the tab
+        // One page of the current view, newest first by the time the voucher entered it
         // (latest audit log of that step, else created_at), then highest id first.
-        $paginator = $this->inTab($this->voucherList($search), $tab)
+        $paginator = $this->inTab($this->voucherList($search), $view)
             ->select('vouchers.*')
             ->selectRaw('documents.name AS document_name, offices.name AS office_name')
-            ->orderByRaw($this->enteredSql($tab) . ' DESC')
+            ->orderByRaw($this->enteredSql($view) . ' DESC')
             ->orderByDesc('vouchers.id')
             ->paginate($perPage, ['*'], 'page', $page);
 
@@ -91,15 +95,17 @@ class PageController extends Controller
 
             return redirect()->route('display.employee_homepage', array_merge(
                 ['tab' => $tab, 'page' => $paginator->lastPage(), 'per_page' => $perPage],
+                $cancelled ? ['cancelled' => 1] : [],
                 $search !== '' ? ['search' => $search] : []
             ));
         }
 
         $request->session()->put('employee_view', [
-            'tab'      => $tab,
-            'page'     => $paginator->currentPage(),
-            'per_page' => $perPage,
-            'search'   => $search,
+            'tab'       => $tab,
+            'cancelled' => $cancelled ? '1' : '0',
+            'page'      => $paginator->currentPage(),
+            'per_page'  => $perPage,
+            'search'    => $search,
         ]);
 
         $rows = $paginator->getCollection()
@@ -119,7 +125,7 @@ class PageController extends Controller
                 // 'Y-m-d' for the date input of the Edit dialog
                 'date_voucher'  => $v->date_voucher ? Carbon::parse($v->date_voucher)->format('Y-m-d') : '',
                 'dv_number'     => $v->dv_number,
-                // the advise dialog opens only when this or date_check is empty
+                // the release dialog asks for a check number only when this is empty
                 'check_number'  => $v->check_number,
                 // display only: the page shows "Cancelled" in most columns of a cancelled row
                 'is_cancelled'  => (bool) $v->is_cancelled,
@@ -127,11 +133,12 @@ class PageController extends Controller
             ->values();
 
         // Tab cards: total = every voucher of the tab, found = the same with the search applied
+        // ("cancelled" is the second view of the Processing tab and has no card of its own)
         $totals = $this->tabCounts('');
         $found  = $search === '' ? $totals : $this->tabCounts($search);
 
         $counts = [];
-        foreach (self::STATUSES as $key) {
+        foreach ([...self::STATUSES, 'cancelled'] as $key) {
             $counts[$key] = ['total' => $totals[$key], 'found' => $found[$key]];
         }
 
@@ -141,18 +148,18 @@ class PageController extends Controller
                 'rows'    => $rows,
                 'counts'  => $counts,
                 'meta'    => [
-                    'total'        => $paginator->total(),   // rows matching the search, in this tab
+                    'total'        => $paginator->total(),   // rows matching the search, in this view
                     'current_page' => $paginator->currentPage(),
                     'per_page'     => $paginator->perPage(),
                     'last_page'    => $paginator->lastPage(),
                     'from'         => $paginator->firstItem(),
                     'to'           => $paginator->lastItem(),
                 ],
-                'applied' => ['tab' => $tab, 'search' => $search, 'per_page' => $perPage, 'page' => $paginator->currentPage()],
+                'applied' => ['tab' => $tab, 'cancelled' => $cancelled, 'search' => $search, 'per_page' => $perPage, 'page' => $paginator->currentPage()],
             ],
             'today'  => now('Asia/Manila')->format('l, F j, Y'),
 
-            // options of the Document type dropdown in the Excel export dialog (Released and Cancelled tab):
+            // options of the Document type dropdown in the Excel export dialog (Released tab):
             // lazy, so the 3-second auto-refresh does not build it (the dialog reloads it when it opens)
             'docTypes' => fn () => $this->releasedDocTypeCounts(),
 
@@ -178,16 +185,17 @@ class PageController extends Controller
         ]);
     }
 
-    /** where(): the vouchers of one tab. "release" = released vouchers plus cancelled vouchers in any status. */
-    private function inTab(Builder $query, string $tab): Builder
+    /**
+     * where(): the vouchers of one view. "cancelled" = cancelled vouchers in any status;
+     * every other view = vouchers of that status that are not cancelled.
+     */
+    private function inTab(Builder $query, string $view): Builder
     {
-        if ($tab === 'release') {
-            return $query->where(
-                fn ($w) => $w->where('vouchers.status', 'release')->orWhere('vouchers.is_cancelled', 1)
-            );
+        if ($view === 'cancelled') {
+            return $query->where('vouchers.is_cancelled', 1);
         }
 
-        return $query->where('vouchers.status', $tab)
+        return $query->where('vouchers.status', $view)
             ->where(fn ($w) => $w->where('vouchers.is_cancelled', 0)->orWhereNull('vouchers.is_cancelled'));
     }
 
@@ -244,10 +252,10 @@ class PageController extends Controller
     }
 
     /**
-     * Number of vouchers per tab in ONE query (cancelled vouchers count only under "release").
+     * Number of vouchers per view in ONE query (cancelled vouchers count only under "cancelled").
      * $search '' = every voucher; otherwise only the vouchers that match the search.
      *
-     * @return array<string, int>  status key => count
+     * @return array<string, int>  view key => count
      */
     private function tabCounts(string $search): array
     {
@@ -257,7 +265,8 @@ class PageController extends Controller
             "COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'waiting' THEN 1 ELSE 0 END), 0) AS c_waiting,
              COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'received' THEN 1 ELSE 0 END), 0) AS c_received,
              COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'to be advise' THEN 1 ELSE 0 END), 0) AS c_advise,
-             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 OR vouchers.status = 'release' THEN 1 ELSE 0 END), 0) AS c_release"
+             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 0 WHEN vouchers.status = 'release' THEN 1 ELSE 0 END), 0) AS c_release,
+             COALESCE(SUM(CASE WHEN vouchers.is_cancelled = 1 THEN 1 ELSE 0 END), 0) AS c_cancelled"
         )->first();
 
         return [
@@ -265,21 +274,20 @@ class PageController extends Controller
             'received'     => (int) $row->c_received,
             'to be advise' => (int) $row->c_advise,
             'release'      => (int) $row->c_release,
+            'cancelled'    => (int) $row->c_cancelled,
         ];
     }
 
     /**
-     * SQL for "the time the voucher entered its tab": the latest audit log of that step
-     * (ENTRY_LOG; 'Cancelled' for a cancelled voucher), else the voucher's created_at.
+     * SQL for "the time the voucher entered its view": the latest audit log of that step
+     * (ENTRY_LOG; 'Cancelled' for the cancelled view), else the voucher's created_at.
      * Check Number / Amount logs are other types, so they never change it. Only constants are built in.
      */
-    private function enteredSql(string $tab): string
+    private function enteredSql(string $view): string
     {
-        $type = $tab === 'release'
-            ? "CASE WHEN vouchers.is_cancelled = 1 THEN 'Cancelled' ELSE '" . self::ENTRY_LOG['release'] . "' END"
-            : "'" . self::ENTRY_LOG[$tab] . "'";
+        $type = $view === 'cancelled' ? 'Cancelled' : self::ENTRY_LOG[$view];
 
-        return "COALESCE((SELECT MAX(a.created_at) FROM audit_logs a WHERE a.voucher_id = vouchers.id AND a.type = {$type}), vouchers.created_at)";
+        return "COALESCE((SELECT MAX(a.created_at) FROM audit_logs a WHERE a.voucher_id = vouchers.id AND a.type = '{$type}'), vouchers.created_at)";
     }
 
     /**
@@ -301,13 +309,11 @@ class PageController extends Controller
             ->where('status', $tab)
             ->where($this->notCancelled())
             ->orderBy('id')
-            ->get(['id', 'dv_number', 'check_number', 'date_check'])
+            ->get(['id', 'dv_number', 'check_number'])
             ->map(fn (Vouchers $v) => [
                 'id'           => $v->id,
                 'dv_number'    => $v->dv_number,
                 'check_number' => $v->check_number,
-                // Advise Batch skips vouchers that are missing the check number or this
-                'date_check'   => $v->date_check,
                 'is_cancelled' => false,
             ])
             ->all();
