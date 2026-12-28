@@ -119,7 +119,7 @@ class PageController extends Controller
                 // 'Y-m-d' for the date input of the Edit dialog
                 'date_voucher'  => $v->date_voucher ? Carbon::parse($v->date_voucher)->format('Y-m-d') : '',
                 'dv_number'     => $v->dv_number,
-                // the release dialog asks for a check number only when this is empty
+                // the advise dialog opens only when this or date_check is empty
                 'check_number'  => $v->check_number,
                 // display only: the page shows "Cancelled" in most columns of a cancelled row
                 'is_cancelled'  => (bool) $v->is_cancelled,
@@ -301,11 +301,13 @@ class PageController extends Controller
             ->where('status', $tab)
             ->where($this->notCancelled())
             ->orderBy('id')
-            ->get(['id', 'dv_number', 'check_number'])
+            ->get(['id', 'dv_number', 'check_number', 'date_check'])
             ->map(fn (Vouchers $v) => [
                 'id'           => $v->id,
                 'dv_number'    => $v->dv_number,
                 'check_number' => $v->check_number,
+                // Advise Batch skips vouchers that are missing the check number or this
+                'date_check'   => $v->date_check,
                 'is_cancelled' => false,
             ])
             ->all();

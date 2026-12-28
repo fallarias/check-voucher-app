@@ -185,42 +185,34 @@ class VoucherController extends Controller
     private const CANCELLABLE_STATUSES = ['received', 'to be advise', 'release'];
 
     /**
-     * Moves a voucher one step. For "release" the dialog can also send:
-     *   check_number  only when the voucher has none saved (required then)
-     *   new_amount    optional; saved to `new_amount` (the original `amount` is never touched)
-     * Everything is saved in one transaction, so a refused check number or amount
-     * leaves the voucher exactly as it was.
+     * Moves a voucher one step.
+     *
+     * "advise" needs BOTH a check number and a check date. When one is missing on the voucher,
+     * the Advise dialog sends it (check_number / check_date). A saved value is never overwritten.
+     * "release" needs a saved check number; it changes nothing but the status.
+     *
+     * Everything is saved in one transaction, so a refused value leaves the voucher as it was.
      */
     public function updateStatus(Request $request, Vouchers $voucher)
     {
-        // Strip thousands separators before validating ("14,500.00" -> "14500.00")
-        if ($request->filled('new_amount')) {
-            $request->merge([
-                'new_amount' => str_replace(',', '', trim((string) $request->input('new_amount'))),
-            ]);
-        }
-
         $data = $request->validate([
             'action'       => ['required', Rule::in(array_keys(self::TRANSITIONS))],
             'check_number' => ['nullable', 'string', 'regex:/^[0-9]{1,20}$/'],
-            // decimal(14,2): up to 12 digits before the dot, up to 2 after
-            'new_amount'   => ['bail', 'nullable', 'numeric', 'min:0.01', 'regex:/^\d{1,12}(\.\d{1,2})?$/'],
+            // date_check is a TIMESTAMP column, so the year has to stay inside what MySQL accepts
+            'check_date'   => ['bail', 'nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2037-12-31'],
         ], [
-            'check_number.regex' => 'Digits only, up to 20 characters.',
-            'new_amount.numeric' => 'Please input a valid amount!',
-            'new_amount.min'     => 'The amount must be greater than 0.',
-            'new_amount.regex'   => 'Up to 12 digits and 2 decimals.',
+            'check_number.regex'         => 'Digits only, up to 20 characters.',
+            'check_date.date_format'     => 'Please input a valid check date!',
+            'check_date.after_or_equal'  => 'Please input a valid check date!',
+            'check_date.before_or_equal' => 'Please input a valid check date!',
         ]);
 
-        $step   = self::TRANSITIONS[$data['action']];
-        $userId = $request->user()->id;
+        $step        = self::TRANSITIONS[$data['action']];
+        $userId      = $request->user()->id;
+        $checkNumber = trim((string) ($data['check_number'] ?? ''));
+        $checkDate   = (string) ($data['check_date'] ?? '');
 
-        // Only the release step uses these two
-        $isRelease   = $data['action'] === 'release';
-        $checkNumber = $isRelease ? trim((string) ($data['check_number'] ?? '')) : '';
-        $newAmount   = $isRelease ? trim((string) ($data['new_amount'] ?? '')) : '';
-
-        $updated = DB::transaction(function () use ($voucher, $step, $userId, $isRelease, $checkNumber, $newAmount) {
+        $updated = DB::transaction(function () use ($voucher, $step, $userId, $checkNumber, $checkDate) {
             // Lock the row so two people can't move the same voucher at once
             $fresh = Vouchers::whereKey($voucher->id)->lockForUpdate()->first();
 
@@ -229,56 +221,60 @@ class VoucherController extends Controller
                 return null;
             }
 
-            $changes = ['status' => $step['to']];
+            $changes    = ['status' => $step['to']];
+            $savedCheck = trim((string) $fresh->check_number);
 
-            if ($isRelease) {
-                // A check number already saved is never overwritten or asked for again
-                if (trim((string) $fresh->check_number) === '') {
+            if ($step['to'] === 'to be advise') {
+                $errors = [];
+
+                if ($savedCheck === '') {
                     if ($checkNumber === '') {
-                        throw ValidationException::withMessages([
-                            'check_number' => 'Please input a valid check number!',
-                        ]);
-                    }
-
-                    // Any other voucher, in any status (this voucher itself is ignored)
-                    if (
-                        Vouchers::where('check_number', $checkNumber)
-                            ->where('id', '!=', $fresh->id)
-                            ->exists()
+                        $errors['check_number'] = 'Please input a valid check number!';
+                    } elseif (
+                        // Any other voucher, in any status (this voucher itself is ignored)
+                        Vouchers::where('check_number', $checkNumber)->where('id', '!=', $fresh->id)->exists()
                     ) {
-                        throw ValidationException::withMessages([
-                            'check_number' => "Check number {$checkNumber} is already used.",
-                        ]);
+                        $errors['check_number'] = "Check number {$checkNumber} is already used.";
+                    } else {
+                        $changes['check_number'] = $checkNumber;
                     }
-
-                    $changes['check_number'] = $checkNumber;
                 }
 
-                if ($newAmount !== '') {
-                    $changes['new_amount'] = number_format((float) $newAmount, 2, '.', '');
+                if (blank($fresh->date_check)) {
+                    if ($checkDate === '') {
+                        $errors['check_date'] = 'Please input a valid check date!';
+                    } else {
+                        $changes['date_check'] = $checkDate;
+                    }
+                }
+
+                if ($errors) {
+                    // "voucher" is what the page shows when the row button was clicked without the dialog
+                    throw ValidationException::withMessages($errors + [
+                        'voucher' => 'A voucher needs a check number and a check date before To Be Advise.',
+                    ]);
                 }
             }
 
-            // What the tables showed before this save: new_amount if set, else the original
-            $amountBefore = (float) ($fresh->new_amount ?? $fresh->amount);
+            if ($step['to'] === 'release' && $savedCheck === '') {
+                throw ValidationException::withMessages([
+                    'voucher' => "{$fresh->dv_number} has no check number. Add it with \"Add Check Number\" on the Processing tab, then release.",
+                ]);
+            }
 
             $fresh->update($changes); // updated_at is set automatically
 
-            if (isset($changes['check_number'])) {
-                AuditLogs::checkNumberAdded($fresh->id, $userId, $changes['check_number']);
-            }
-
-            if (isset($changes['new_amount'])) {
-                $amountAfter = (float) $changes['new_amount'];
-
-                if (round($amountBefore, 2) !== round($amountAfter, 2)) {
-                    AuditLogs::amountChanged($fresh->id, $userId, $amountBefore, $amountAfter);
-                }
+            if (isset($changes['check_number']) || isset($changes['date_check'])) {
+                AuditLogs::checkNumberAdded(
+                    $fresh->id,
+                    $userId,
+                    $changes['check_number'] ?? $savedCheck,
+                    $changes['date_check'] ?? null
+                );
             }
 
             $this->logStatusChange($fresh, $step['from'], $step['to'], $userId);
 
-            // $fresh now carries the saved new_amount, which the email reads
             return $fresh;
         });
 
@@ -289,10 +285,10 @@ class VoucherController extends Controller
         }
 
         // Email goes last, after the data is safely saved
-        if ($step['to'] === 'release' && filter_var($updated->payee_email, FILTER_VALIDATE_EMAIL)) {
+        if (in_array($step['to'], ['release', 'to be advise'], true) && filter_var($updated->payee_email, FILTER_VALIDATE_EMAIL)) {
             try {
                 Mail::to(new Address($updated->payee_email, Names::title($updated->payee_name)))
-                    ->send(new VoucherReleased($updated, 'release'));
+                    ->send(new VoucherReleased($updated, $step['to']));
             } catch (Throwable $e) {
                 report($e); // a failed email must not undo the release
             }
@@ -314,8 +310,8 @@ class VoucherController extends Controller
      * Same status change, audit log and security log as updateStatus() for each voucher, and the same
      * release email. Everything is checked again here; if anything is wrong nothing is written and the
      * errors come back keyed from / to / skip / batch (the dialog shows them).
-     * Release: every voucher must already have a check number (the single Release dialog asks for it;
-     * a batch cannot), otherwise the whole batch is refused.
+     * Advise: every voucher must have a check number AND a check date.
+     * Release: every voucher must have a check number. Otherwise the whole batch is refused.
      */
     public function updateStatusBatch(Request $request)
     {
@@ -412,17 +408,21 @@ class VoucherController extends Controller
                 ]);
             }
 
-            // The single Release asks for a check number when there is none; a batch cannot, so it refuses
-            if ($step['to'] === 'release') {
+            // Advise needs a check number and a check date, release needs a check number
+            if ($step['to'] !== 'received') {
+                $needsDate = $step['to'] === 'to be advise';
+
                 $missing = collect($selected)
-                    ->filter(fn (Vouchers $v) => trim((string) $v->check_number) === '')
+                    ->filter(fn (Vouchers $v) => trim((string) $v->check_number) === ''
+                        || ($needsDate && blank($v->date_check)))
                     ->pluck('dv_number');
 
                 if ($missing->isNotEmpty()) {
                     throw ValidationException::withMessages([
-                        'batch' => 'No check number on ' . $missing->take(5)->implode(', ')
+                        'batch' => ($needsDate ? 'No check number or check date on ' : 'No check number on ')
+                            . $missing->take(5)->implode(', ')
                             . ($missing->count() > 5 ? ' and ' . ($missing->count() - 5) . ' more' : '')
-                            . '. Add a check number first, or skip them.',
+                            . '. Add them first, or skip them.',
                     ]);
                 }
             }
@@ -438,7 +438,7 @@ class VoucherController extends Controller
         });
 
         // Emails go last, after the data is safely saved (same as the single release)
-        if ($step['to'] === 'release') {
+        if (in_array($step['to'], ['release', 'to be advise'], true)) {
             foreach ($moved as $voucher) {
                 if (! filter_var($voucher->payee_email, FILTER_VALIDATE_EMAIL)) {
                     continue;
@@ -446,7 +446,7 @@ class VoucherController extends Controller
 
                 try {
                     Mail::to(new Address($voucher->payee_email, Names::title($voucher->payee_name)))
-                        ->send(new VoucherReleased($voucher, 'release'));
+                        ->send(new VoucherReleased($voucher, $step['to']));
                 } catch (Throwable $e) {
                     report($e); // a failed email must not undo the release
                 }

@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
+import Swal from 'sweetalert2';
 import VoucherPanel from '@/Components/VoucherPanel.vue';
 import CheckNumberDialog from '@/Components/CheckNumberDialog.vue';
 import AmountDialog from '@/Components/AmountDialog.vue';
-import ReleaseDialog from '@/Components/ReleaseDialog.vue';
+import AdviseDialog from '@/Components/AdviseDialog.vue';
 import CancelVoucherDialog from '@/Components/CancelVoucherDialog.vue';
 import ExportReportDialog from '@/Components/ExportReportDialog.vue';
 import BatchStatusDialog from '@/Components/BatchStatusDialog.vue';
@@ -184,8 +185,10 @@ function forgetSearch() {
     }
 }
 
-/* ----- Receive / advise (release and cancel have their own dialogs below) ----- */
+/* ----- Receive / advise / release buttons of a row ----- */
 const processing = ref(null);
+const confirming = ref(false); // true while a SweetAlert2 confirmation is on screen
+const adviseDialog = ref(null);
 const notice = ref('');
 let noticeTimer;
 
@@ -195,9 +198,29 @@ function showNotice(message) {
     noticeTimer = setTimeout(() => (notice.value = ''), 6000);
 }
 
+async function confirmAction(title, text, confirmButtonText) {
+    confirming.value = true;
+    const result = await Swal.fire({
+        title,
+        text,
+        icon: 'question',
+        iconColor: '#d4a53a',
+        backdrop: 'rgba(13, 27, 56, 0.3)',
+        showCancelButton: true,
+        confirmButtonText,
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        confirmButtonColor: '#14274e',
+        customClass: { popup: 'swal-rounded' },
+    });
+    confirming.value = false;
+
+    return result.isConfirmed;
+}
+
 // The moved voucher leaves this tab; the server answers with the same tab and page
-// (or the last page when this one no longer exists), so nothing else is needed here.
-function act(row, action) {
+// (or the last page when this one no longer exists).
+function send(row, action, onSuccess) {
     if (processing.value !== null) return;
     processing.value = row.id;
 
@@ -206,6 +229,10 @@ function act(row, action) {
         { action },
         {
             preserveScroll: true,
+            onSuccess: (page) => {
+                // a redirect with errors goes to onError, so this is a real success
+                onSuccess?.(page);
+            },
             onError: (errors) =>
                 showNotice(errors.voucher || 'Something went wrong. Please try again.'),
             onFinish: () => (processing.value = null),
@@ -213,12 +240,64 @@ function act(row, action) {
     );
 }
 
-/* ----- Page 1 of "Released and Cancelled" after the Release and Cancel dialogs -----
-   Those dialogs save by themselves, so the page cannot hook their success. It remembers which
-   voucher the dialog was opened for and, once the dialog has closed, looks again. If that voucher
-   is no longer in the rows on screen, it was moved (released, or cancelled into "Released and
-   Cancelled"), so the page goes to page 1 of that tab, where the newest voucher is at the top.
-   Closing with Cancel or a refused save leaves the voucher where it was, so nothing changes then. */
+const hasCheckAndDate = (row) =>
+    String(row.check_number ?? '').trim() !== '' && String(row.date_check ?? '') !== '';
+
+// "Receive Voucher" and "To be Advise"
+async function act(row, action) {
+    if (processing.value !== null || confirming.value) return;
+
+    if (action === 'advise') {
+        // something is missing: the dialog asks for it, saves it and moves the voucher
+        if (!hasCheckAndDate(row)) {
+            adviseDialog.value?.open(row);
+            return;
+        }
+
+        const ok = await confirmAction(
+            'Move to To Be Advise?',
+            `${row.dv_number} will be moved to To Be Advise.`,
+            'Yes, move it',
+        );
+        if (!ok) return;
+    }
+
+    send(row, action);
+}
+
+// "Release Voucher": confirm only; the saved check number, check date and amount stay
+async function confirmRelease(row) {
+    if (processing.value !== null || confirming.value) return;
+
+    const ok = await confirmAction(
+        'Release voucher?',
+        `${row.dv_number} will be released and the payee will be notified.`,
+        'Yes, release',
+    );
+    if (!ok) return;
+
+    send(row, 'release', () => {
+        trackMove(row);
+        settleMove();
+
+        Swal.fire({
+            title: 'Voucher released',
+            text: `${row.dv_number} was released.`,
+            icon: 'success',
+            iconColor: '#23805a',
+            backdrop: 'rgba(13, 27, 56, 0.3)',
+            timer: 2500,
+            timerProgressBar: true,
+            showConfirmButton: false,
+            customClass: { popup: 'swal-rounded' },
+        });
+    });
+}
+
+/* ----- Page 1 of "Released and Cancelled" after a release or cancel -----
+   The voucher that was released or cancelled is remembered. If it is no longer in the rows on
+   screen, it was moved, so the page goes to page 1 of that tab, where the newest voucher is at
+   the top. Closing the Cancel dialog or a refused save leaves the voucher where it was. */
 let pendingMove = null;
 
 function trackMove(row) {
@@ -262,14 +341,6 @@ function openAmountDialog() {
     amountDialog.value?.open();
 }
 
-/* ----- Release dialog ("Release Voucher" button of the To Be Advise tab) ----- */
-const releaseDialog = ref(null);
-
-function openReleaseDialog(row) {
-    trackMove(row);
-    releaseDialog.value?.open(row);
-}
-
 /* ----- Cancel dialog ("Cancel voucher" button of the Processing and To Be Advise tabs) ----- */
 const cancelDialog = ref(null);
 
@@ -279,13 +350,6 @@ function openCancelDialog(row) {
 }
 
 // isOpen turns false after the dialog has finished closing, when `groups` is already updated
-watch(
-    () => releaseDialog.value?.isOpen,
-    (open, was) => {
-        if (was && !open) settleMove();
-    },
-);
-
 watch(
     () => cancelDialog.value?.isOpen,
     (open, was) => {
@@ -318,17 +382,18 @@ let refreshTimer;
 
 function refresh() {
     // skip when the browser tab isn't visible, while a button press or a page change is being saved,
-    // or while a dialog is open (its own reload must not be interrupted).
+    // or while a dialog or confirmation is open (its own reload must not be interrupted).
     // The batch dialog is the exception: it stays open and its list is refreshed, except while it saves.
     if (
         document.hidden ||
         refreshing ||
         busy.value ||
         processing.value !== null ||
+        confirming.value ||
         editDialog.value?.isOpen ||
         checkDialog.value?.isOpen ||
         amountDialog.value?.isOpen ||
-        releaseDialog.value?.isOpen ||
+        adviseDialog.value?.isOpen ||
         cancelDialog.value?.isOpen ||
         exportDialog.value?.isOpen ||
         batchDialog.value?.saving
@@ -496,7 +561,7 @@ onBeforeUnmount(() => {
                 @update:page="onPage"
                 @act="act"
                 @edit="openEditDialog"
-                @release="openReleaseDialog"
+                @release="confirmRelease"
                 @cancel="openCancelDialog"
                 @add-check="openCheckDialog"
                 @add-amount="openAmountDialog"
@@ -513,8 +578,8 @@ onBeforeUnmount(() => {
             <!-- v-dialog; opened from the pencil "Amount" button -->
             <AmountDialog ref="amountDialog" :rows="amountables" />
 
-            <!-- v-dialog; opened from the "Release Voucher" button -->
-            <ReleaseDialog ref="releaseDialog" />
+            <!-- v-dialog; opened from "To be Advise" when the check number or date is missing -->
+            <AdviseDialog ref="adviseDialog" />
 
             <!-- v-dialog; opened from the "Cancel voucher" button -->
             <CancelVoucherDialog ref="cancelDialog" />

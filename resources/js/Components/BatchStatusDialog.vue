@@ -4,8 +4,9 @@ import { useForm } from '@inertiajs/vue3';
 import Swal from 'sweetalert2';
 
 // Opened from EmployeeHomePage.vue with open(tabKey), tabKey = 'waiting' | 'received' | 'to be advise'.
-//   groups: the same `groups` prop the page gets ({ waiting: [], received: [], 'to be advise': [], release: [] }).
-//           Only the rows of the opened tab are used; cancelled rows are ignored.
+//   groups: the lazy `batchGroups` prop ({ waiting: [], received: [], 'to be advise': [], release: [] }).
+//           Only the rows of the opened tab are used (the whole tab, not only the table page);
+//           cancelled rows are ignored.
 // Emits `moved` with the status key the vouchers moved to, so the page can show page 1 of that tab.
 // Saves with VoucherController@updateStatusBatch (route vouchers.status_batch).
 
@@ -30,12 +31,14 @@ const groupSelect = ref(null);
 const group = ref(null); // the chosen DV prefix
 const fromText = ref('');
 const toText = ref('');
-const skipText = ref('');
+const skipText = ref(''); // only the numbers typed by the user
+const skipDraft = ref(null); // what is in the Skip box while it has focus, else null
 
 // only used for `processing` and the server errors; the payload is built in submit()
 const form = useForm({ status: '', prefix: '', from: '', to: '', skip: [] });
 
 const step = computed(() => STEPS[tab.value] ?? STEPS.waiting);
+const isAdvise = computed(() => tab.value === 'received');
 const plural = (n) => `${n} voucher${n === 1 ? '' : 's'}`;
 const collator = new Intl.Collator(undefined, { numeric: true });
 
@@ -99,12 +102,34 @@ const rangeKnown = computed(
     () => fromNum.value !== null && toNum.value !== null && fromNum.value <= toNum.value,
 );
 
+// group, From and To are all filled and correct
+const rangeReady = computed(
+    () => group.value !== null && rangeKnown.value && !fromError.value && !toError.value,
+);
+
+const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
+const hasDate = (row) => String(row?.date_check ?? '').trim() !== '';
+
+/* ----- Automatic skips (Advise only) -----
+   Last numbers in the range with a voucher that is missing its check number or check date.
+   They are worked out again whenever the group, From, To or the data changes. */
+const autoSkips = computed(() => {
+    if (!isAdvise.value || !rangeReady.value) return [];
+
+    const found = inGroup.value
+        .filter((p) => p.num >= fromNum.value && p.num <= toNum.value)
+        .filter((p) => !hasCheck(p.row) || !hasDate(p.row))
+        .map((p) => p.num);
+
+    return [...new Set(found)].sort((a, b) => a - b);
+});
+
 // "1, 2,6" -> [{ text: '1', num: 1 }, ...] (each number once)
-const skipTokens = computed(() => {
+function parseSkips(value) {
     const seen = new Set();
     const out = [];
 
-    for (const part of skipText.value.split(',')) {
+    for (const part of value.split(',')) {
         const text = part.trim();
         if (text === '') continue;
 
@@ -116,6 +141,29 @@ const skipTokens = computed(() => {
     }
 
     return out;
+}
+
+const manualSkips = computed(() => parseSkips(skipText.value));
+
+// typed + automatic, each number once
+const skipTokens = computed(() => {
+    const typed = new Set(manualSkips.value.map((t) => t.num));
+    const added = autoSkips.value
+        .filter((n) => !typed.has(n))
+        .map((n) => ({ text: String(n), num: n }));
+
+    return [...manualSkips.value, ...added];
+});
+
+// what the Skip box shows
+const skipShown = computed(() => {
+    if (skipDraft.value !== null) return skipDraft.value;
+    if (!autoSkips.value.length) return skipText.value;
+
+    return [...skipTokens.value]
+        .sort((a, b) => a.num - b.num)
+        .map((t) => t.text)
+        .join(',');
 });
 
 // not in the group's list, or outside From-To
@@ -134,15 +182,7 @@ const skipError = computed(() =>
 const skipSet = computed(() => new Set(skipTokens.value.map((t) => t.num)));
 
 /* ----- What will happen ----- */
-const ready = computed(
-    () =>
-        group.value !== null &&
-        fromNum.value !== null &&
-        toNum.value !== null &&
-        !fromError.value &&
-        !toError.value &&
-        !skipError.value,
-);
+const ready = computed(() => rangeReady.value && !skipError.value);
 
 // Both ends included: every voucher that exists from From up to To
 const inRange = computed(() =>
@@ -151,9 +191,7 @@ const inRange = computed(() =>
 const toProcess = computed(() => inRange.value.filter((p) => !skipSet.value.has(p.num)));
 const skippedCount = computed(() => inRange.value.length - toProcess.value.length);
 
-const hasCheck = (row) => String(row?.check_number ?? '').trim() !== '';
-
-// A voucher can only be released when it already has a check number (same rule as the single Release)
+// A voucher can only be released when it already has a check number
 const missingCheck = computed(() =>
     tab.value === 'to be advise' ? toProcess.value.filter((p) => !hasCheck(p.row)) : [],
 );
@@ -168,7 +206,8 @@ const checkMessage = computed(() => {
 });
 
 const summary = computed(() => {
-    if (!ready.value) return '';
+    // the red warning already gives the numbers when vouchers are missing data
+    if (!ready.value || autoSkips.value.length) return '';
     if (toProcess.value.length === 0) return 'No vouchers to process.';
 
     return `${plural(toProcess.value.length)} will be ${step.value.verb}${
@@ -213,15 +252,40 @@ function onNumberInput(which, e) {
 }
 
 function onSkipInput(e) {
-    skipText.value = clean(e.target, /[^\d,]/g, 2000);
+    const value = clean(e.target, /[^\d,]/g, 20000);
+    skipDraft.value = value;
+
+    if (!autoSkips.value.length) {
+        skipText.value = value;
+    } else {
+        // keep only what the user added; a number typed before it became automatic stays typed
+        const typed = new Set(manualSkips.value.map((t) => t.num));
+        const auto = new Set(autoSkips.value);
+
+        skipText.value = parseSkips(value)
+            .filter((t) => !auto.has(t.num) || typed.has(t.num))
+            .map((t) => t.text)
+            .join(',');
+    }
+
     form.clearErrors();
+}
+
+// Leaving the box puts back any automatic number that was deleted
+function onSkipFocus(focused) {
+    skipDraft.value = focused ? skipShown.value : null;
+}
+
+function clearFields() {
+    fromText.value = '';
+    toText.value = '';
+    skipText.value = '';
+    skipDraft.value = null;
 }
 
 function onGroupChange(value) {
     group.value = value ?? null;
-    fromText.value = '';
-    toText.value = '';
-    skipText.value = '';
+    clearFields();
     form.clearErrors();
 }
 
@@ -268,9 +332,7 @@ function submit() {
 /* ----- Open / close the <v-dialog> (v-model="show") ----- */
 function reset() {
     group.value = null;
-    fromText.value = '';
-    toText.value = '';
-    skipText.value = '';
+    clearFields();
     form.reset();
     form.clearErrors();
 }
@@ -403,13 +465,14 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
                         <v-text-field
                             id="batch-skip"
                             :class="{ 'skip-bad': !!skipError }"
-                            :model-value="skipText"
+                            :model-value="skipShown"
                             :disabled="group === null"
                             :error="!!skipError"
                             inputmode="numeric"
                             placeholder="ex. 1,2,6,8,12,15"
                             aria-label="Skip vouchers"
                             @input="onSkipInput"
+                            @update:focused="onSkipFocus"
                         />
                         <small v-if="skipError" class="field-error">{{ skipError }}</small>
                         <small v-else class="hint">Last numbers separated by commas (optional)</small>
@@ -417,6 +480,13 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
 
                     <p v-if="checkMessage" class="field-error block" role="alert">{{ checkMessage }}</p>
                     <p v-else-if="summary" class="summary" role="status">{{ summary }}</p>
+
+                    <div v-if="isAdvise" class="banner warn" role="alert">
+                        Only vouchers with a check number and check date will be forwarded.
+                        <template v-if="ready && autoSkips.length">
+                            {{ toProcess.length }} will be forwarded and {{ skippedCount }} skipped.
+                        </template>
+                    </div>
 
                     <div class="popup-actions">
                         <v-btn class="btn-cancel text-none" type="button" variant="outlined" @click="close">
@@ -491,6 +561,10 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
     background: var(--danger-soft);
     color: var(--danger);
     font-weight: 500;
+}
+
+.banner.warn {
+    margin: 10px 0 0;
 }
 
 .fld {

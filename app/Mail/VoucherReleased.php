@@ -33,6 +33,14 @@ class VoucherReleased extends Mailable
             'headline' => 'Your check is ready for release',
             'message'  => 'Your voucher has been processed and your check is now ready for release. Kindly claim it at the Municipal Treasurer’s Office at your earliest convenience. Thank you for your patience and understanding.',
         ],
+        'to be advise' => [
+            'tone'     => '#2563b8',
+            'soft'     => '#e3f4ec',
+            'badge'    => 'To Be Advise',
+            'subject'  => 'Proceeding to be advise',
+            'headline' => 'Your voucher has been proceeding to be advise',
+            'message'  => 'Your voucher has been proceed to be advised. You will be notified again once the check is ready to be release.',
+        ],
         'completed' => [
             'tone'     => '#23805a',
             'soft'     => '#e3f4ec',
