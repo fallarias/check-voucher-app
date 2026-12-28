@@ -35,11 +35,11 @@ class VoucherReleased extends Mailable
         ],
         'to be advise' => [
             'tone'     => '#2563b8',
-            'soft'     => '#e3f4ec',
-            'badge'    => 'To Be Advise',
-            'subject'  => 'Proceeding to be advise',
-            'headline' => 'Your voucher has been proceeding to be advise',
-            'message'  => 'Your voucher has been proceed to be advised. You will be notified again once the check is ready to be release.',
+            'soft'     => '#e6effb',
+            'badge'    => 'To Be Advised',
+            'subject'  => 'To Be Advised',
+            'headline' => 'Your check is now to be advised',
+            'message'  => 'Your check is now marked as To Be Advised. You will be notified again once your check is ready for release.',
         ],
         'completed' => [
             'tone'     => '#23805a',
