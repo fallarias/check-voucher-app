@@ -494,7 +494,7 @@ class VouchersSeeder extends Seeder
 
         return [
             'name'  => "{$first} {$last}",
-            'email' => 'chrislfallaria@gmial.com',
+            'email' => 'chrislfallaria@gmail.com',
         ];
     }
 

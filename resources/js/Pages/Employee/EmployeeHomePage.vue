@@ -58,11 +58,19 @@ const counts = computed(() => props.groups.counts ?? {});
 const shownTab = computed(() => tabs.find((t) => t.key === applied.value.tab) ?? tabs[0]);
 const hasSearch = computed(() => applied.value.search !== '');
 
-// Total of the view on screen (the cancelled view has its own total, the tab card does not change)
+// Total of the view on screen (the cancelled view has its own total)
 const panelTotal = computed(() => {
     const key = applied.value.cancelled ? 'cancelled' : shownTab.value.key;
     return counts.value[key]?.total ?? 0;
 });
+
+// Number on a tab card. field = 'total' | 'found'.
+// The Processing card is processing + cancelled; the other cards are their own tab only.
+function cardCount(key, field) {
+    const own = counts.value[key]?.[field] ?? 0;
+
+    return key === 'received' ? own + (counts.value.cancelled?.[field] ?? 0) : own;
+}
 
 /* ----- Remembered only while this browser tab stays open ----- */
 const read = (k) => {
@@ -506,10 +514,13 @@ onBeforeUnmount(() => {
                     @keydown.space.prevent="selectTab(t.key)"
                 >
                     <span class="bar" aria-hidden="true"></span>
-                    <span class="count">{{ counts[t.key]?.total ?? 0 }}</span>
+                    <span class="count">{{ cardCount(t.key, 'total') }}</span>
                     <span class="name">{{ t.label }}</span>
+                    <span v-if="t.key === 'received'" class="breakdown">
+                        {{ counts.received?.total ?? 0 }} processing &middot; {{ counts.cancelled?.total ?? 0 }} cancelled
+                    </span>
                     <span class="hint">{{ t.hint }}</span>
-                    <span v-if="hasSearch" class="found">{{ counts[t.key]?.found ?? 0 }} found</span>
+                    <span v-if="hasSearch" class="found">{{ cardCount(t.key, 'found') }} found</span>
                 </v-card>
             </div>
 
@@ -772,6 +783,15 @@ h1 {
     margin-top: 4px;
     font-size: 15px;
     font-weight: 600;
+}
+
+/* Processing card only: "1000 processing · 1000 cancelled" */
+.tab .breakdown {
+    display: block;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 
 .tab .hint {
