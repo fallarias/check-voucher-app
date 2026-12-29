@@ -38,6 +38,7 @@ class SecurityLogger
             'device_type' => self::deviceType($ua),
             'user_agent'  => mb_substr($ua, 0, 255),
             'changes'     => $changes,
+            'created_at'  => now(), // SecurityLogs has timestamps off, so the date is set here
         ]);
     }
 
