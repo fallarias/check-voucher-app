@@ -9,6 +9,9 @@ import Swal from 'sweetalert2';
 //           cancelled rows are ignored.
 // Emits `moved` with the status key the vouchers moved to, so the page can show page 1 of that tab.
 // Saves with VoucherController@updateStatusBatch (route vouchers.status_batch).
+//
+// Last numbers are SHOWN with the leading zeros of the DV number (0054) but are always
+// COMPARED and SENT as integers (54), so 54 and 0054 are the same voucher.
 
 const props = defineProps({
     groups: { type: Object, default: () => ({}) },
@@ -22,6 +25,9 @@ const STEPS = {
     received: { title: 'Advise batch', icon: 'mdi-send', verb: 'advised', confirm: 'Advise Voucher', to: 'to be advise' },
     'to be advise': { title: 'Release batch', icon: 'mdi-check-circle', verb: 'released', confirm: 'Release Voucher', to: 'release' },
 };
+
+// Width used for the example texts while no DV group is picked
+const DEFAULT_WIDTH = 4;
 
 const show = ref(false); // v-model of the <v-dialog>
 const isOpen = ref(false); // true from open() until the dialog has finished closing
@@ -44,13 +50,14 @@ const collator = new Intl.Collator(undefined, { numeric: true });
 
 /* ----- DV numbers -----
    "150-2025-12-1-1" -> prefix "150-2025-12-1", last number 1. The last number is compared as an
-   integer, so 0058 equals 58. A DV number without "-digits" at the end has no group. */
+   integer, so 0058 equals 58. `text` keeps it exactly as written ("0058") for display.
+   A DV number without "-digits" at the end has no group. */
 function parseDv(dv) {
     const m = /^(.*)-(\d+)$/.exec(String(dv ?? '').trim());
     if (!m) return null;
 
     const num = Number(m[2]);
-    return Number.isSafeInteger(num) ? { prefix: m[1], num } : null;
+    return Number.isSafeInteger(num) ? { prefix: m[1], num, text: m[2] } : null;
 }
 
 const parsed = computed(() =>
@@ -68,22 +75,39 @@ const prefixes = computed(() =>
 const inGroup = computed(() => parsed.value.filter((p) => p.prefix === group.value));
 const numbers = computed(() => new Set(inGroup.value.map((p) => p.num)));
 
+/* ----- Leading zeros (display only) ----- */
+// last number -> the way it is written in its DV number
+const texts = computed(() => new Map(inGroup.value.map((p) => [p.num, p.text])));
+
+// The most common width of the group, for numbers that are not on the list
+const width = computed(() => {
+    const tally = new Map();
+    for (const p of inGroup.value) tally.set(p.text.length, (tally.get(p.text.length) ?? 0) + 1);
+
+    return [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? DEFAULT_WIDTH;
+});
+
+const pad = (num) => texts.value.get(num) ?? String(num).padStart(width.value, '0');
+
 // Smallest / biggest last number of the chosen group (compared as integers, so 101 > 12).
 // null until a group is picked. Used for the "Start: X" / "End: Y" texts and the placeholders.
 const minNumber = computed(() => (numbers.value.size ? Math.min(...numbers.value) : null));
 const maxNumber = computed(() => (numbers.value.size ? Math.max(...numbers.value) : null));
 
-const fromHint = computed(() => (minNumber.value !== null ? `Start: ${minNumber.value}` : 'Starting number'));
-const toHint = computed(() => (maxNumber.value !== null ? `End: ${maxNumber.value}` : 'Ending number'));
-const fromPlaceholder = computed(() => (minNumber.value !== null ? String(minNumber.value) : 'ex. 12'));
-const toPlaceholder = computed(() => (maxNumber.value !== null ? String(maxNumber.value) : 'ex. 50'));
+const fromHint = computed(() => (minNumber.value !== null ? `Start: ${pad(minNumber.value)}` : 'Starting number'));
+const toHint = computed(() => (maxNumber.value !== null ? `End: ${pad(maxNumber.value)}` : 'Ending number'));
+const fromPlaceholder = computed(() => (minNumber.value !== null ? pad(minNumber.value) : `ex. ${pad(12)}`));
+const toPlaceholder = computed(() => (maxNumber.value !== null ? pad(maxNumber.value) : `ex. ${pad(50)}`));
+const skipPlaceholder = computed(() => `ex. ${[1, 2, 6, 8, 12, 15].map(pad).join(',')}`);
 
 /* ----- Typed values ----- */
 const fromNum = computed(() => (fromText.value === '' ? null : Number(fromText.value)));
 const toNum = computed(() => (toText.value === '' ? null : Number(toText.value)));
 
 const fromError = computed(() =>
-    fromNum.value !== null && !numbers.value.has(fromNum.value) ? `Not on the list: ${fromText.value}` : '',
+    fromNum.value !== null && !numbers.value.has(fromNum.value)
+        ? `Not on the list: ${pad(fromNum.value)}`
+        : '',
 );
 
 // To only has to be inside the range: From <= To <= the last number of the group.
@@ -91,7 +115,7 @@ const fromError = computed(() =>
 const toError = computed(() => {
     if (toNum.value === null) return '';
     if (maxNumber.value !== null && toNum.value > maxNumber.value) {
-        return `Should not be greater than ${maxNumber.value}`;
+        return `Should not be greater than ${pad(maxNumber.value)}`;
     }
     if (fromNum.value !== null && fromNum.value > toNum.value) return 'Must be the same as or higher than From.';
     return '';
@@ -124,7 +148,7 @@ const autoSkips = computed(() => {
     return [...new Set(found)].sort((a, b) => a - b);
 });
 
-// "1, 2,6" -> [{ text: '1', num: 1 }, ...] (each number once)
+// "1, 2,6" -> [{ num: 1 }, ...] (each number once)
 function parseSkips(value) {
     const seen = new Set();
     const out = [];
@@ -137,7 +161,7 @@ function parseSkips(value) {
         if (!Number.isSafeInteger(num) || seen.has(num)) continue;
 
         seen.add(num);
-        out.push({ text, num });
+        out.push({ num });
     }
 
     return out;
@@ -148,22 +172,20 @@ const manualSkips = computed(() => parseSkips(skipText.value));
 // typed + automatic, each number once
 const skipTokens = computed(() => {
     const typed = new Set(manualSkips.value.map((t) => t.num));
-    const added = autoSkips.value
-        .filter((n) => !typed.has(n))
-        .map((n) => ({ text: String(n), num: n }));
+    const added = autoSkips.value.filter((n) => !typed.has(n)).map((n) => ({ num: n }));
 
     return [...manualSkips.value, ...added];
 });
 
-// what the Skip box shows
+// what the Skip box shows: as typed while it has focus, with leading zeros otherwise
 const skipShown = computed(() => {
     if (skipDraft.value !== null) return skipDraft.value;
-    if (!autoSkips.value.length) return skipText.value;
 
-    return [...skipTokens.value]
-        .sort((a, b) => a.num - b.num)
-        .map((t) => t.text)
-        .join(',');
+    const tokens = autoSkips.value.length
+        ? [...skipTokens.value].sort((a, b) => a.num - b.num)
+        : manualSkips.value;
+
+    return tokens.map((t) => pad(t.num)).join(',');
 });
 
 // not in the group's list, or outside From-To
@@ -176,7 +198,7 @@ const badSkips = computed(() =>
 );
 
 const skipError = computed(() =>
-    badSkips.value.length ? `Not on the list: ${badSkips.value.map((t) => t.text).join(', ')}` : '',
+    badSkips.value.length ? `Not on the list: ${badSkips.value.map((t) => pad(t.num)).join(', ')}` : '',
 );
 
 const skipSet = computed(() => new Set(skipTokens.value.map((t) => t.num)));
@@ -219,8 +241,16 @@ const canSubmit = computed(
     () => ready.value && toProcess.value.length > 0 && missingCheck.value.length === 0 && !form.processing,
 );
 
-// A refused save (someone else moved a voucher) is shown on top of the dialog
-const banner = computed(() => Object.values(form.errors)[0] || '');
+// A refused save (someone else moved a voucher) is shown on top of the dialog.
+// The from / to / skip messages of the server only contain last numbers, so they get the zeros here.
+const banner = computed(() => {
+    const [key, message] = Object.entries(form.errors)[0] ?? [];
+    if (!message) return '';
+
+    return ['from', 'to', 'skip'].includes(key)
+        ? message.replace(/\d+/g, (n) => pad(Number(n)))
+        : message;
+});
 
 /* ----- Typing ----- */
 // Keeps only the allowed characters and puts the cursor back where it was
@@ -251,6 +281,14 @@ function onNumberInput(which, e) {
     form.clearErrors();
 }
 
+// Leaving From / To adds the leading zeros: 3 -> 0003
+function onNumberFocus(which, focused) {
+    if (focused) return;
+
+    const target = which === 'from' ? fromText : toText;
+    if (target.value !== '') target.value = pad(Number(target.value));
+}
+
 function onSkipInput(e) {
     const value = clean(e.target, /[^\d,]/g, 20000);
     skipDraft.value = value;
@@ -264,7 +302,7 @@ function onSkipInput(e) {
 
         skipText.value = parseSkips(value)
             .filter((t) => !auto.has(t.num) || typed.has(t.num))
-            .map((t) => t.text)
+            .map((t) => t.num)
             .join(',');
     }
 
@@ -437,6 +475,7 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
                                 :placeholder="fromPlaceholder"
                                 aria-label="From"
                                 @input="onNumberInput('from', $event)"
+                                @update:focused="onNumberFocus('from', $event)"
                             />
                             <small v-if="fromError" class="field-error">{{ fromError }}</small>
                             <small v-else class="hint">{{ fromHint }}</small>
@@ -454,6 +493,7 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
                                 :placeholder="toPlaceholder"
                                 aria-label="To"
                                 @input="onNumberInput('to', $event)"
+                                @update:focused="onNumberFocus('to', $event)"
                             />
                             <small v-if="toError" class="field-error">{{ toError }}</small>
                             <small v-else class="hint">{{ toHint }}</small>
@@ -469,7 +509,7 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
                             :disabled="group === null"
                             :error="!!skipError"
                             inputmode="numeric"
-                            placeholder="ex. 1,2,6,8,12,15"
+                            :placeholder="skipPlaceholder"
                             aria-label="Skip vouchers"
                             @input="onSkipInput"
                             @update:focused="onSkipFocus"

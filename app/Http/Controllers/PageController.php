@@ -309,11 +309,13 @@ class PageController extends Controller
             ->where('status', $tab)
             ->where($this->notCancelled())
             ->orderBy('id')
-            ->get(['id', 'dv_number', 'check_number'])
+            ->get(['id', 'dv_number', 'check_number', 'date_check'])
             ->map(fn (Vouchers $v) => [
                 'id'           => $v->id,
                 'dv_number'    => $v->dv_number,
                 'check_number' => $v->check_number,
+                // Advise batch skips a voucher that has no check date
+                'date_check'   => $v->date_check,
                 'is_cancelled' => false,
             ])
             ->all();
