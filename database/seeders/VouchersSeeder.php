@@ -11,22 +11,31 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Adds 280 sample vouchers with an exact split per status and per document type.
+ * Adds 5,000 sample vouchers with an exact split per group and per document type.
  *
  *                 SEF (1)  GENERAL (2)  TRUST (3)  total
- *   waiting          20        60          20       100
- *   received         20        60          20       100   (shown as "Processing")
- *   to be advise     10        30          10        50
- *   release           6        18           6        30
+ *   waiting         200        600         200     1,000
+ *   received        200        600         200     1,000   (shown as "Processing")
+ *   cancelled       200        600         200     1,000
+ *   to be advise    200        600         200     1,000
+ *   release         200        600         200     1,000   (shown as "Released and Paid")
  *
+ * - "cancelled" is not a status in the app: it is is_cancelled = true, and the voucher keeps
+ *   the status it had. The app only cancels Processing / To Be Advise / Released vouchers that
+ *   already have a check number, so the cancelled rows are split between those three statuses
+ *   and every one of them has a check number and a check date.
  * - Uses only existing document ids 1, 2 and 3, and existing offices and funds.
  *   Nothing is created. Offices and funds are each spread evenly, in a mixed order.
  * - dv_number: for each prefix the highest existing number is found, and numbering
  *   continues from the next one (0001, 0002, ... with leading zeros).
- * - check_number is filled only for "release". new_amount stays empty.
- * - date_voucher is filled on every row because the column is NOT NULL in the migration.
+ * - check_number (7 digits, unique) and date_check are filled only for "to be advise",
+ *   "release" and cancelled rows. date_check is a weekday, on or after date_voucher and not
+ *   later than December 28, 2026. Check numbers go up with the check date.
+ * - new_amount stays empty. date_voucher is filled on every row (the column is NOT NULL).
+ * - Rows are inserted in bulk, in one transaction. No model events run and no email is sent.
+ *   No audit log or security log rows are written.
  * - Every row whose dv_number already exists is skipped. Because numbering continues from the
- *   highest existing number, running the seeder again adds another 280 vouchers.
+ *   highest existing number, running the seeder again adds another 5,000 vouchers.
  *
  * Run:  php artisan db:seed --class=VouchersSeeder
  */
@@ -37,19 +46,32 @@ class VouchersSeeder extends Seeder
     /** Document ids this seeder is allowed to use. */
     private const DOCUMENTS = [1 => 'SEF', 2 => 'GENERAL', 3 => 'TRUST'];
 
-    /** status => [document_id => how many]. 280 in total. */
+    /** group => [document_id => how many]. 5,000 in total. */
     private const PLAN = [
-        'waiting'      => [1 => 20, 3 => 20, 2 => 60],
-        'received'     => [1 => 20, 3 => 20, 2 => 60], // shown as "Processing" in the app
-        'to be advise' => [1 => 10, 3 => 10, 2 => 30],
-        'release'      => [1 => 6,  3 => 6,  2 => 18],
+        'waiting'      => [1 => 200, 3 => 200, 2 => 600],
+        'received'     => [1 => 200, 3 => 200, 2 => 600], // shown as "Processing" in the app
+        'cancelled'    => [1 => 200, 3 => 200, 2 => 600], // is_cancelled = true
+        'to be advise' => [1 => 200, 3 => 200, 2 => 600],
+        'release'      => [1 => 200, 3 => 200, 2 => 600],
     ];
+
+    /** Statuses a cancelled voucher can have (VoucherController::CANCELLABLE_STATUSES), used in turn. */
+    private const CANCELLED_STATUSES = ['received', 'to be advise', 'release'];
+
+    /** Not cancelled vouchers in these statuses have a check number and a check date. */
+    private const CHECKED_STATUSES = ['to be advise', 'release'];
 
     /** Each prefix is numbered on its own. */
     private const DV_PREFIXES = ['200-2026-12', '123-2026-12', '150-2026-12'];
 
     /** First check number handed out; moves up if a number is already used. */
     private const FIRST_CHECK = 45101;
+
+    /** No check date is later than this. */
+    private const LAST_CHECK_DATE = '2026-12-28';
+
+    /** Rows per INSERT statement. */
+    private const CHUNK = 500;
 
     /** Same shape as the app's id_number (e.g. 200-2026-10-0066). One name per ID number. */
     private const SUBMITTERS = [
@@ -258,14 +280,16 @@ class VouchersSeeder extends Seeder
         $officeIds = Offices::orderBy('id')->pluck('id')->all();
         $fundIds   = Fund::orderBy('id')->pluck('id')->all();
 
-        // 2. One slot per voucher: [status, document_id], in a mixed order.
+        // 2. One slot per voucher: [status, document_id, is_cancelled], in a mixed order.
         mt_srand(self::SEED);
 
         $slots = [];
-        foreach (self::PLAN as $status => $perDocument) {
+        foreach (self::PLAN as $group => $perDocument) {
             foreach ($perDocument as $documentId => $count) {
                 for ($n = 0; $n < $count; $n++) {
-                    $slots[] = [$status, $documentId];
+                    $slots[] = $group === 'cancelled'
+                        ? [self::CANCELLED_STATUSES[$n % count(self::CANCELLED_STATUSES)], $documentId, true]
+                        : [$group, $documentId, false];
                 }
             }
         }
@@ -288,9 +312,20 @@ class VouchersSeeder extends Seeder
         }
 
         $base = Carbon::create(2026, 12, 1)->startOfDay(); // a Tuesday
+
+        // Every weekday a check can be dated, as 'Y-m-d'
+        $checkDays = [];
+        $last      = Carbon::parse(self::LAST_CHECK_DATE)->startOfDay();
+        for ($day = $base->copy(); $day->lte($last); $day->addDay()) {
+            if ($day->isWeekday()) {
+                $checkDays[] = $day->format('Y-m-d');
+            }
+        }
+
+        $now  = now()->format('Y-m-d H:i:s'); // insert() does not fill the timestamps by itself
         $rows = [];
 
-        foreach ($slots as $i => [$status, $documentId]) {
+        foreach ($slots as $i => [$status, $documentId, $isCancelled]) {
             $prefix = self::DV_PREFIXES[$i % count(self::DV_PREFIXES)];
             $dv     = sprintf('%s-%04d', $prefix, ++$counters[$prefix]);
 
@@ -298,6 +333,15 @@ class VouchersSeeder extends Seeder
             [$amount, $particulars, $payeeKeys] = $this->expense($documentId);
             $payee = $this->payee($payeeKeys);
 
+            $dateVoucher = $base->copy()->addWeekdays(mt_rand(0, 14))->format('Y-m-d');
+
+            $dateCheck = null;
+            if ($isCancelled || in_array($status, self::CHECKED_STATUSES, true)) {
+                $allowed   = array_values(array_filter($checkDays, fn (string $d) => $d >= $dateVoucher));
+                $dateCheck = $allowed[mt_rand(0, count($allowed) - 1)] . ' 00:00:00';
+            }
+
+            // Every row needs the same keys for a bulk insert
             $rows[] = [
                 'id_number'    => $submitter['id_number'],
                 'submitted_by' => $submitter['name'],
@@ -311,71 +355,100 @@ class VouchersSeeder extends Seeder
                 'payee_name'   => $payee['name'],
                 'payee_email'  => $payee['email'],
                 'status'       => $status,
-                'check_number' => null, // filled below, release only
+                'is_cancelled' => $isCancelled,
+                'check_number' => null, // filled below, only for rows that have a check date
                 'dv_number'    => $dv,
-                // NOT NULL column, so every status gets a date
-                'date_voucher'   => $base->copy()->addWeekdays(mt_rand(0, 14))->format('Y-m-d H:i:s'),
+                'date_check'   => $dateCheck,
+                'date_voucher' => $dateVoucher,
+                'created_at'   => $now,
+                'updated_at'   => $now,
             ];
         }
 
         mt_srand(); // back to a random seed for the rest of the app
 
         // 4. Skip dv_numbers that are already in the table (safety net).
-        $existing = Vouchers::whereIn('dv_number', array_column($rows, 'dv_number'))
-            ->pluck('dv_number')
-            ->all();
+        $existing = [];
+        foreach (array_chunk(array_column($rows, 'dv_number'), 1000) as $chunk) {
+            foreach (Vouchers::whereIn('dv_number', $chunk)->pluck('dv_number') as $dv) {
+                $existing[$dv] = true;
+            }
+        }
 
         $toCreate = array_values(array_filter(
             $rows,
-            fn (array $row) => ! in_array($row['dv_number'], $existing, true)
+            fn (array $row) => ! isset($existing[$row['dv_number']])
         ));
 
-        // 5. Check numbers: release only, 7 digits, never one that is already used.
-        $taken = array_flip(
-            Vouchers::whereNotNull('check_number')->pluck('check_number')->map(fn ($n) => (string) $n)->all()
-        );
+        // 5. Check numbers: 7 digits, never one that is already used, handed out in check date order.
+        //    Compared as numbers, so "45101" typed by hand also blocks "0045101".
+        $taken = [];
+        foreach (Vouchers::whereNotNull('check_number')->pluck('check_number') as $number) {
+            $taken[(int) $number] = true;
+        }
+
+        $dates = array_filter(array_column($toCreate, 'date_check')); // row index => check date
+        asort($dates);
+
         $next = self::FIRST_CHECK;
 
-        foreach ($toCreate as &$row) {
-            if ($row['status'] !== 'release') {
-                continue;
+        foreach (array_keys($dates) as $index) {
+            while (isset($taken[$next])) {
+                $next++;
             }
 
-            do {
-                $check = sprintf('%07d', $next++);
-            } while (isset($taken[$check]));
-
-            $taken[$check]       = true;
-            $row['check_number'] = $check;
+            $toCreate[$index]['check_number'] = sprintf('%07d', $next++);
         }
-        unset($row);
 
-        // 6. Save with Eloquent (respects $fillable); all or nothing.
+        // 6. Bulk insert (no model events, no emails); all or nothing.
         DB::transaction(function () use ($toCreate) {
-            foreach ($toCreate as $row) {
-                Vouchers::create($row);
+            foreach (array_chunk($toCreate, self::CHUNK) as $chunk) {
+                Vouchers::insert($chunk);
             }
         });
 
         // 7. Report, so the split can be checked.
+        $this->report($toCreate, count($existing));
+    }
+
+    /** Prints what was added, per group and per document type. */
+    private function report(array $created, int $skipped): void
+    {
         $this->command->info(
-            'VouchersSeeder: added ' . count($toCreate) . ' voucher(s), skipped ' . count($existing)
+            'VouchersSeeder: added ' . number_format(count($created)) . ' voucher(s), skipped ' . $skipped
             . ' that already existed (same dv_number).'
         );
 
-        $grid = [];
-        foreach ($toCreate as $row) {
-            $grid[$row['status']][$row['document_id']] = ($grid[$row['status']][$row['document_id']] ?? 0) + 1;
+        $grid      = [];
+        $cancelled = [];
+        $withCheck = 0;
+
+        foreach ($created as $row) {
+            $group = $row['is_cancelled'] ? 'cancelled' : $row['status'];
+
+            $grid[$group][$row['document_id']] = ($grid[$group][$row['document_id']] ?? 0) + 1;
+
+            if ($row['is_cancelled']) {
+                $cancelled[$row['status']] = ($cancelled[$row['status']] ?? 0) + 1;
+            }
+            if ($row['check_number'] !== null) {
+                $withCheck++;
+            }
         }
 
         $this->command->line('');
-        $this->command->line('Per status:');
-        foreach (array_keys(self::PLAN) as $status) {
+        $this->command->line('Per group:');
+        foreach (array_keys(self::PLAN) as $group) {
             $parts = [];
             foreach (self::DOCUMENTS as $id => $label) {
-                $parts[] = $label . ' ' . ($grid[$status][$id] ?? 0);
+                $parts[] = $label . ' ' . ($grid[$group][$id] ?? 0);
             }
-            $this->command->line(sprintf('  %-13s %3d   (%s)', $status, array_sum($grid[$status] ?? []), implode(', ', $parts)));
+            $this->command->line(sprintf('  %-13s %5d   (%s)', $group, array_sum($grid[$group] ?? []), implode(', ', $parts)));
+        }
+
+        $this->command->line('Cancelled rows by the status they keep:');
+        foreach (self::CANCELLED_STATUSES as $status) {
+            $this->command->line(sprintf('  %-13s %5d', $status, $cancelled[$status] ?? 0));
         }
 
         $this->command->line('Per document type:');
@@ -384,8 +457,10 @@ class VouchersSeeder extends Seeder
             foreach ($grid as $perDocument) {
                 $count += $perDocument[$id] ?? 0;
             }
-            $this->command->line(sprintf('  %-13s %3d   (document_id %d)', $label, $count, $id));
+            $this->command->line(sprintf('  %-13s %5d   (document_id %d)', $label, $count, $id));
         }
+
+        $this->command->line('With check number and check date: ' . number_format($withCheck));
     }
 
     /**
@@ -410,7 +485,7 @@ class VouchersSeeder extends Seeder
         if ($keys) {
             [$name, $slug] = self::BUSINESSES[$keys[mt_rand(0, count($keys) - 1)]];
 
-            return ['name' => $name, 'email' => "accounting@{$slug}.example.com"];
+            return ['name' => $name, 'email' => "chrislfallaria@gmial.com"];
         }
 
         $first = self::FIRST_NAMES[mt_rand(0, count(self::FIRST_NAMES) - 1)];
@@ -419,7 +494,7 @@ class VouchersSeeder extends Seeder
 
         return [
             'name'  => "{$first} {$last}",
-            'email' => $slug($first) . '.' . $slug($last) . '@example.com',
+            'email' => 'chrislfallaria@gmial.com',
         ];
     }
 
