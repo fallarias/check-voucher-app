@@ -480,6 +480,7 @@ defineExpose({ open, isOpen });
                             class="btn-cancel text-none"
                             type="button"
                             variant="outlined"
+                            :disabled="form.processing"
                             @click="close"
                         >
                             Cancel

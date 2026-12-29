@@ -454,7 +454,11 @@ defineExpose({ open, isOpen });
 
 .fld select:disabled {
     background: #f3f5fa;
-    cursor: not-allowed;
+}
+
+.fld select {
+    appearance: auto;
+    -webkit-appearance: auto;
 }
 
 .fld select[aria-invalid='true'],

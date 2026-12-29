@@ -529,7 +529,7 @@ defineExpose({ open, isOpen, saving: computed(() => form.processing) });
                     </div>
 
                     <div class="popup-actions">
-                        <v-btn class="btn-cancel text-none" type="button" variant="outlined" @click="close">
+                        <v-btn class="btn-cancel text-none" type="button" variant="outlined" :disabled="form.processing" @click="close">
                             Cancel
                         </v-btn>
                         <v-btn class="btn-go text-none" type="submit" :disabled="!canSubmit">

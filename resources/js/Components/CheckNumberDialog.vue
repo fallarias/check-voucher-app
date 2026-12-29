@@ -751,6 +751,7 @@ defineExpose({ open, isOpen });
                             color="primary"
                             variant="outlined"
                             rounded="lg"
+                            :disabled="form.processing || !current"
                             @click="close"
                         >
                             Cancel

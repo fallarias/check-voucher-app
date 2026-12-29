@@ -816,7 +816,7 @@ const info = computed(() => {
     content: "";
     position: absolute;
     top: 100%;
-    left: 60%;
+    left: 70%;
     transform: translateX(-50%);
     border: 6px solid transparent;
     border-top-color: #d8572c;
